@@ -1,0 +1,7 @@
+*.keystore
+*.jks
+*.apk
+*.idsig
+build/
+__pycache__/
+.env
