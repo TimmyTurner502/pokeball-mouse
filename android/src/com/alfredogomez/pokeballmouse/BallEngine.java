@@ -458,9 +458,17 @@ public final class BallEngine {
     };
 
     private void closeGatt() {
+        clearGattOps();
         if (gatt != null) {
             try { gatt.disconnect(); gatt.close(); } catch (SecurityException ignored) {}
             gatt = null;
+        }
+    }
+
+    private void clearGattOps() {
+        synchronized (gattOps) {
+            gattOps.clear();
+            opRunning = false;
         }
     }
 
@@ -488,6 +496,9 @@ public final class BallEngine {
                 batteryChar = null;
                 boolean wasConnected = phase == PHASE_CONNECTED;
                 BallState.connected = false;
+                BallState.lastPacketMs = 0L;
+                lastInputPacketMs = 0L;
+                clearGattOps();
                 // §166: conservar scrollMode durante reconexiones transitorias.
                 log("Desconectado (status " + status + "). Notificaciones recibidas: " + notifCount);
                 if (phase == PHASE_AUTO && !userDisconnected) {
@@ -509,6 +520,9 @@ public final class BallEngine {
         }
 
         @Override public void onServicesDiscovered(BluetoothGatt g, int status) {
+            if (gatt != null && g != gatt) return;
+            // Evitar que operaciones huérfanas de sesiones previas bloqueen la cola GATT.
+            clearGattOps();
             log("Servicios descubiertos (status " + status + "): " + g.getServices().size());
             StringBuilder sb = new StringBuilder();
             List<BluetoothGattCharacteristic> toSubscribe = new ArrayList<>();
@@ -625,6 +639,7 @@ public final class BallEngine {
 
     private void enqueueSubscribe(BluetoothGatt g, BluetoothGattCharacteristic ch) {
         enqueue(() -> {
+            if (g == null || g != gatt) { opDone(); return; }
             try {
                 boolean ok = g.setCharacteristicNotification(ch, true);
                 BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD);
@@ -657,6 +672,7 @@ public final class BallEngine {
 
     private void enqueueRead(BluetoothGatt g, BluetoothGattCharacteristic ch) {
         enqueue(() -> {
+            if (g == null || g != gatt) { opDone(); return; }
             try {
                 if (!g.readCharacteristic(ch)) {
                     log("No se pudo leer " + ch.getUuid());
