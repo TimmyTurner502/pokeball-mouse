@@ -22,6 +22,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 /**
@@ -43,7 +44,7 @@ import android.widget.Toast;
 public class MouseAccessibilityService extends AccessibilityService {
 
     private static final float DEADZONE = 0.14f;
-    private static final long TICK_MS = 10; // 100 Hz para pantallas 90/120 Hz (cero tirón)
+    private static final long TICK_MS = 16; // ~60 Hz estable, cero saturación CPU
     private static final long DOUBLE_TAP_MS = 400;
     private static final long LONG_PRESS_MS = 1000;
     private static final long STICK_HOLD_MS = 420;
@@ -52,7 +53,9 @@ public class MouseAccessibilityService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private AudioManager audio;
+    private FrameLayout overlayRoot;
     private CursorView cursorView;
+    private int cursorSizePx = 0;
     private WindowManager.LayoutParams cursorParams;
     private boolean overlayShown = false;
 
@@ -479,8 +482,9 @@ public class MouseAccessibilityService extends AccessibilityService {
             BallState.cursorX = dm.widthPixels / 2f;
             BallState.cursorY = dm.heightPixels / 2f;
         }
-        // v2.4.0: Overlay único MATCH_PARENT acelerado por GPU.
-        // Evita llamadas IPC wm.updateViewLayout() en cada movimiento (causa #1 de lag).
+        // v2.4.1: Contenedor MATCH_PARENT sin dibujar nada + CursorView de solo 64dp
+        // movido con setTranslationX/Y (0 IPC, 0 re-rasterizado, ~0% CPU/GPU).
+        cursorSizePx = Math.round(64 * dm.density);
         cursorParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -488,25 +492,33 @@ public class MouseAccessibilityService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         cursorParams.gravity = Gravity.TOP | Gravity.START;
+        overlayRoot = new FrameLayout(this);
+        overlayRoot.setWillNotDraw(true);
         cursorView = new CursorView(this);
-        cursorView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cursorSizePx, cursorSizePx);
+        cursorView.setLayoutParams(lp);
+        cursorView.setTranslationX(BallState.cursorX - cursorSizePx / 2f);
+        cursorView.setTranslationY(BallState.cursorY - cursorSizePx / 2f);
+        overlayRoot.addView(cursorView);
         try {
-            wm.addView(cursorView, cursorParams);
+            wm.addView(overlayRoot, cursorParams);
             overlayShown = true;
         } catch (RuntimeException e) {
             overlayShown = false;
+            overlayRoot = null;
+            cursorView = null;
         }
     }
 
     private void hideOverlay() {
-        if (overlayShown && wm != null && cursorView != null) {
-            try { wm.removeView(cursorView); } catch (RuntimeException ignored) {}
+        if (overlayShown && wm != null && overlayRoot != null) {
+            try { wm.removeView(overlayRoot); } catch (RuntimeException ignored) {}
         }
         overlayShown = false;
+        overlayRoot = null;
         cursorView = null;
     }
 
@@ -517,8 +529,11 @@ public class MouseAccessibilityService extends AccessibilityService {
         if (nx == BallState.cursorX && ny == BallState.cursorY) return;
         BallState.cursorX = nx;
         BallState.cursorY = ny;
-        // Sin IPC a WindowManagerService: solo redibujo GPU del overlay.
-        if (overlayShown && cursorView != null) cursorView.invalidate();
+        // Solo translación de hardware (cero IPC, cero invalidate, cero redraw).
+        if (overlayShown && cursorView != null) {
+            cursorView.setTranslationX(nx - cursorSizePx / 2f);
+            cursorView.setTranslationY(ny - cursorSizePx / 2f);
+        }
     }
 
     private static float clamp(float v, float lo, float hi) {
@@ -728,20 +743,17 @@ public class MouseAccessibilityService extends AccessibilityService {
         private float dp(float v) { return v * density; }
 
         void refreshIfChanged() {
-            long now = System.currentTimeMillis();
             if (BallState.batteryPercent != lastBatteryShown
                     || BallState.scrollMode != lastScrollShown
-                    || BallState.activeProfile != lastProfileShown
-                    || now - lastForcedRedrawMs >= 500) {
-                lastForcedRedrawMs = now;
+                    || BallState.activeProfile != lastProfileShown) {
                 invalidate();
             }
         }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float cx = BallState.cursorX >= 0 ? BallState.cursorX : getWidth() / 2f;
-            float cy = BallState.cursorY >= 0 ? BallState.cursorY : getHeight() / 2f;
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
             float r = dp(17f);
             lastBatteryShown = BallState.batteryPercent;
             lastScrollShown = BallState.scrollMode;

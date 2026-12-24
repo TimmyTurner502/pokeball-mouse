@@ -246,7 +246,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         root.addView(diag);
 
         setContentView(scroll);
-        engine.log("Pantalla abierta (v2.4.0). Android " + Build.VERSION.RELEASE
+        engine.log("Pantalla abierta (v2.4.1). Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         engine.addListener(this);
         refreshMouseStatus();
