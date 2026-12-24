@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Poké Ball Mouse</string>
+    <string name="accessibility_label">Poké Ball Mouse — navegación</string>
+    <string name="accessibility_description">Convierte tu Poké Ball Plus en un mouse para cualquier app: la palanca mueve un puntero visible, presionar la palanca hace clic donde está el puntero, el botón rojo es Atrás, mantenido es Inicio y doble toque alterna el modo scroll. Solo actúa cuando activas el mouse dentro de la app. No lee el contenido de tu pantalla ni envía datos a ningún sitio.</string>
+</resources>
