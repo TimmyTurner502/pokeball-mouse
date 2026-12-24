@@ -181,6 +181,31 @@ public class MainActivity extends Activity implements BallEngine.Listener {
                 + "sintéticos (algunas de banca). Arrastrar fino aún no está."));
         root.addView(guide);
 
+        // Perfiles por app visibles dentro de la app (§166)
+        LinearLayout profilesCard = card();
+        profilesCard.addView(text("Perfiles por app (qué hace en cada una)", 20, true, INK));
+        profilesCard.addView(text("El modo Scroll 2D / Perfil se activa y desactiva SOLO con doble toque del botón rojo "
+                + "(no se apaga solo). En Cámara, doble toque del botón rojo dispara foto.", 14, false, MUTED));
+        profilesCard.addView(guideLine("Música (Musicolet, NouTube, YT Music, Claro Música)",
+                "Izq/der: canción anterior / siguiente · Arriba/abajo: volumen · Clic palanca: play/pausa · "
+                + "Rojo corto: Atrás · Rojo mantenido: Inicio."));
+        profilesCard.addView(guideLine("Video / TV (Xuper, YouTube, NewPipe, VLC, Stremio)",
+                "En Mouse: elige canales/videos · En modo control: izq/der adelantar/atrasar, "
+                + "arriba/abajo volumen, clic play/pausa."));
+        profilesCard.addView(guideLine("TikTok / Reels",
+                "Arriba/abajo: siguiente / anterior video · Clic: pausa · Doble clic: Like · "
+                + "Izq/der: swipe lateral."));
+        profilesCard.addView(guideLine("Cámara",
+                "Doble toque del botón rojo: tomar foto · Arriba/abajo: zoom pinch · "
+                + "Rojo corto: Atrás · Rojo mantenido: Inicio."));
+        profilesCard.addView(guideLine("Galería y Mapas",
+                "Izq/der: cambiar foto / mover · Arriba/abajo: zoom pinch de 2 dedos."));
+        profilesCard.addView(guideLine("Inicio (Launcher MIUI)",
+                "Izq/der: cambiar páginas · Arriba: cajón de apps · Abajo: notificaciones."));
+        profilesCard.addView(guideLine("Lectura / Slides (Moon+, LibreOffice, Obsidian)",
+                "Izq/der: página / diapositiva · Arriba/abajo: scroll vertical."));
+        root.addView(profilesCard);
+
         // HyperOS / Xiaomi
         LinearLayout hyper = card();
         hyper.addView(text("Que HyperOS no lo duerma (Redmi)", 20, true, INK));
@@ -221,7 +246,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         root.addView(diag);
 
         setContentView(scroll);
-        engine.log("Pantalla abierta (v2.3 mouse + Scroll 2D + perfiles). Android " + Build.VERSION.RELEASE
+        engine.log("Pantalla abierta (v2.3.2). Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         engine.addListener(this);
         refreshMouseStatus();
@@ -365,12 +390,20 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         if (mouseStatusView == null) return;
         boolean a11y = BallState.accessibilityReady || isAccessibilityEnabled();
         boolean overlay = Settings.canDrawOverlays(this);
+        long lastPktAgo = BallState.lastPacketMs > 0
+                ? Math.max(0, System.currentTimeMillis() - BallState.lastPacketMs) : -1;
+        String bleDiag = "Último dato BLE: " + (lastPktAgo >= 0 ? (lastPktAgo + " ms atrás") : "sin datos")
+                + "\nIntervalo estimado: " + (BallState.avgPacketIntervalMs > 0
+                        ? String.format(Locale.US, "%.0f ms", BallState.avgPacketIntervalMs) : "—")
+                + "\nReconexiones watchdog: " + BallState.reconnectCount
+                + " (" + BallState.lastReconnectReason + ")";
         mouseStatusView.setText("Accesibilidad: " + (a11y ? "ACTIVADA ✓" : "falta activar")
                 + "\nMostrar sobre otras apps: " + (overlay ? "PERMITIDO ✓" : "falta permitir")
                 + "\nMouse: " + (BallState.mouseEnabled ? "ENCENDIDO (funciona sin abrir la app)" : "apagado")
-                + (BallState.scrollMode ? " (modo scroll/control)" : "")
+                + (BallState.scrollMode ? " · SCROLL/CONTROL ACTIVO" : " · MODO MOUSE")
                 + "\nPerfil activo: " + BallState.activeProfile.label
-                + (BallState.autoProfilesEnabled ? " (auto)" : " (manual)"));
+                + (BallState.autoProfilesEnabled ? " (auto)" : " (manual)")
+                + "\n" + bleDiag);
     }
 
     private boolean isAccessibilityEnabled() {

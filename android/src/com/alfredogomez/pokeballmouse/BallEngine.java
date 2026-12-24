@@ -66,6 +66,8 @@ public final class BallEngine {
     private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATTERY_CHAR = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
     private static final long BATTERY_POLL_MS = 60000L;
+    private static final long STALE_WATCHDOG_CHECK_MS = 5000L;
+    private static final long STALE_INPUT_TIMEOUT_MS = 25000L;
     // Rangos de ejes observados por la comunidad (ver PROTOCOLO.md).
     private static final float JOY_X_MIN = 7980f, JOY_X_MAX = 49620f;
     private static final float JOY_Y_MIN = 13350f, JOY_Y_MAX = 50280f;
@@ -104,6 +106,33 @@ public final class BallEngine {
     private BluetoothGattCharacteristic batteryChar = null;
     private boolean batteryNotify = false;
 
+    private long lastInputPacketMs = 0L;
+
+    // Watchdog anti-enlace BLE pegado (§165): si figura conectado pero no llegan
+    // paquetes de entrada durante 25 s, cierra y reconecta sin desactivar el mouse.
+    private final Runnable staleWatchdog = new Runnable() {
+        @Override public void run() {
+            if (phase == PHASE_CONNECTED && gatt != null && !userDisconnected) {
+                long now = System.currentTimeMillis();
+                long ref = BallState.lastPacketMs > 0 ? BallState.lastPacketMs : BallState.connectedAtMs;
+                long idleMs = ref > 0 ? now - ref : 0;
+                if (idleMs >= STALE_INPUT_TIMEOUT_MS) {
+                    BallState.reconnectCount++;
+                    BallState.lastReconnectReason = "enlace pegado (" + (idleMs / 1000) + " s sin datos)";
+                    log("WATCHDOG BLE (§165): " + BallState.lastReconnectReason
+                            + ". Reconectando automáticamente sin apagar el mouse…");
+                    ui.removeCallbacks(batteryPoll);
+                    batteryChar = null;
+                    closeGatt();
+                    phase = PHASE_IDLE;
+                    BallState.connected = false;
+                    ui.postDelayed(BallEngine.this::maybeAutoConnect, 1200);
+                    return;
+                }
+            }
+            if (phase == PHASE_CONNECTED) ui.postDelayed(this, STALE_WATCHDOG_CHECK_MS);
+        }
+    };
     // Relectura suave de batería cada 60 s si la bola no notifica cambios.
     private final Runnable batteryPoll = new Runnable() {
         @Override public void run() {
@@ -264,13 +293,15 @@ public final class BallEngine {
 
     private void disconnectInternal() {
         ui.removeCallbacks(batteryPoll);
+        ui.removeCallbacks(staleWatchdog);
         batteryChar = null;
         searchGen++;
         stopScan();
         closeGatt();
         phase = PHASE_IDLE;
         BallState.connected = false;
-        BallState.scrollMode = false;
+        // §166: NO apagar scrollMode en desconexiones/reconexiones transitorias.
+        // Solo se apaga cuando el usuario toca Desactivar mouse o doble toque rojo.
     }
 
     private BluetoothDevice findBondedBall() {
@@ -439,16 +470,24 @@ public final class BallEngine {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 phase = PHASE_CONNECTED;
                 BallState.connected = true;
+                BallState.connectedAtMs = System.currentTimeMillis();
+                lastInputPacketMs = 0L;
+                // §167: pedir intervalo BLE rápido desde el inicio para evitar lag tras reconectar.
+                try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
+                catch (SecurityException ignored) {}
                 setStatus("conectada, descubriendo servicios…");
-                log("Conectado (status " + status + "). Descubriendo servicios…");
+                log("Conectado (status " + status + ", prioridad BLE HIGH). Descubriendo servicios…");
+                ui.removeCallbacks(staleWatchdog);
+                ui.postDelayed(staleWatchdog, STALE_WATCHDOG_CHECK_MS);
                 try { g.discoverServices(); }
                 catch (SecurityException e) { log("discoverServices: " + e.getMessage()); }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 ui.removeCallbacks(batteryPoll);
+                ui.removeCallbacks(staleWatchdog);
                 batteryChar = null;
                 boolean wasConnected = phase == PHASE_CONNECTED;
                 BallState.connected = false;
-                BallState.scrollMode = false;
+                // §166: conservar scrollMode durante reconexiones transitorias.
                 log("Desconectado (status " + status + "). Notificaciones recibidas: " + notifCount);
                 if (phase == PHASE_AUTO && !userDisconnected) {
                     setStatus("esperando la bola… presiona su botón rojo");
@@ -512,9 +551,10 @@ public final class BallEngine {
             for (BluetoothGattCharacteristic ch : toSubscribe) enqueueSubscribe(g, ch);
             for (BluetoothGattCharacteristic ch : toRead) enqueueRead(g, ch);
             enqueue(() -> {
+                try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
+                catch (SecurityException ignored) {}
                 setStatus("conectada — mouse listo si el interruptor está encendido");
-                log("Listo. Palanca = puntero, presionar palanca = clic, botón rojo = Atrás, "
-                        + "mantenido = Inicio, doble toque rojo = modo scroll.");
+                log("Listo (prioridad BLE HIGH). Palanca = puntero/scroll 2D, clic, doble clic, arrastrar.");
                 opDone();
             });
         }
@@ -526,8 +566,13 @@ public final class BallEngine {
 
         @Override public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch,
                                                    byte[] value, int status) {
-            log("READ " + ch.getUuid() + " status " + status + " = " + hex(value)
-                    + printable(value));
+            // BUG CORREGIDO (Android 13+/14+): antes faltaba leer la batería en este overload.
+            if (BATTERY_CHAR.equals(ch.getUuid()) && status == BluetoothGatt.GATT_SUCCESS) {
+                handleBatteryValue(value, "lectura");
+            } else {
+                log("READ " + ch.getUuid() + " status " + status + " = " + hex(value)
+                        + printable(value));
+            }
             opDone();
         }
 
@@ -668,7 +713,17 @@ public final class BallEngine {
         BallState.joyY = clamp(rawY - centerY);
         BallState.topPressed = top;
         BallState.joyPressed = joy;
-        BallState.lastPacketMs = System.currentTimeMillis();
+        long pktNow = System.currentTimeMillis();
+        if (lastInputPacketMs > 0) {
+            long delta = pktNow - lastInputPacketMs;
+            if (delta > 0 && delta < 2000) {
+                BallState.avgPacketIntervalMs = BallState.avgPacketIntervalMs == 0f
+                        ? delta
+                        : BallState.avgPacketIntervalMs * 0.85f + delta * 0.15f;
+            }
+        }
+        lastInputPacketMs = pktNow;
+        BallState.lastPacketMs = pktNow;
 
         if (top != prevTop) log("Botón rojo " + (top ? "PRESIONADO" : "soltado"));
         if (joy != prevJoy) log("Botón palanca " + (joy ? "PRESIONADO" : "soltado"));

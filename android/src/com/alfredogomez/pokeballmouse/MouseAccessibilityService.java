@@ -121,11 +121,8 @@ public class MouseAccessibilityService extends AccessibilityService {
         AppProfile next = BallState.autoProfilesEnabled ? AppProfile.forPackage(pkg) : AppProfile.BASE;
         if (next != BallState.activeProfile) {
             BallState.activeProfile = next;
-            // En Música activamos el modo control automáticamente para comodidad de Freddy;
-            // en Xuper/Video/Launcher/Base arrancamos en Mouse salvo que ya esté en Scroll.
-            if (next == AppProfile.MUSIC && BallState.autoProfilesEnabled) {
-                BallState.scrollMode = true;
-            }
+            // §166: NO cambiar scrollMode automáticamente al entrar/salir de una app.
+            // Solo cambia cuando Freddy hace doble toque del botón rojo o apaga el mouse.
             if (cursorView != null) cursorView.invalidate();
         }
     }
@@ -398,10 +395,27 @@ public class MouseAccessibilityService extends AccessibilityService {
     }
 
     private void sendMediaKey(int keyCode) {
-        if (audio == null) return;
         long t = SystemClock.uptimeMillis();
-        audio.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0));
-        audio.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0));
+        // 1) Broadcast explícito al reproductor en primer plano (Musicolet, NouTube, etc.).
+        String targetPkg = BallState.activePackage;
+        if (targetPkg != null && !targetPkg.isEmpty()) {
+            try {
+                Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                down.setPackage(targetPkg);
+                down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0));
+                sendOrderedBroadcast(down, null);
+
+                Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
+                up.setPackage(targetPkg);
+                up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0));
+                sendOrderedBroadcast(up, null);
+            } catch (RuntimeException ignored) {}
+        }
+        // 2) Respaldo estándar vía AudioManager (para reproductores con MediaSession activa).
+        if (audio != null) {
+            audio.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0));
+            audio.dispatchMediaKeyEvent(new KeyEvent(t, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, keyCode, 0));
+        }
     }
 
     private void adjustVolume(boolean up) {

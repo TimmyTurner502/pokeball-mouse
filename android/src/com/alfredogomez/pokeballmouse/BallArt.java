@@ -189,16 +189,16 @@ public final class BallArt {
     public static void drawCenterRing(Canvas canvas, float cx, float cy, float r,
                                       int batteryPct, boolean scroll, float scale,
                                       AppProfile profile) {
-        float ar = r * 0.305f * scale;
-        float w = Math.max(2.6f, r * 0.115f * scale);
+        float ar = r * 0.320f * scale;
+        float w = Math.max(3.2f, r * 0.135f * scale);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         RectF box = new RectF(cx - ar, cy - ar, cx + ar, cy + ar);
 
-        // Respaldo oscuro sutil para máximo contraste en 34dp.
+        // Respaldo oscuro más firme para que el color del anillo salte a la vista en 34dp.
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeWidth(w + Math.max(1.2f, r * 0.045f * scale));
-        p.setColor(Color.argb(175, 10, 14, 18));
+        p.setStrokeWidth(w + Math.max(1.8f, r * 0.065f * scale));
+        p.setColor(Color.argb(215, 8, 12, 16));
 
         if (scroll) {
             int ringColor = (profile == AppProfile.MUSIC)

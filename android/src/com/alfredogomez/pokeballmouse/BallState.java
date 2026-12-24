@@ -12,7 +12,12 @@ public final class BallState {
     public static volatile boolean topPressed = false;
     public static volatile boolean joyPressed = false;
     public static volatile long lastPacketMs = 0L;
+    public static volatile long connectedAtMs = 0L;
+    public static volatile float avgPacketIntervalMs = 0f;
+    public static volatile int reconnectCount = 0;
+    public static volatile String lastReconnectReason = "—";
     public static volatile boolean accessibilityReady = false;
+    // Solo cambia por acción explícita del usuario (doble toque rojo o apagar mouse).
     public static volatile boolean scrollMode = false;
     public static volatile String activePackage = "";
     public static volatile AppProfile activeProfile = AppProfile.BASE;
