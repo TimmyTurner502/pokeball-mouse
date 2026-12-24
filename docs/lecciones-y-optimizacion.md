@@ -81,14 +81,14 @@ Otras mejoras aplicadas en `v2.4.0`:
 
 ---
 
-## 3. Próximas optimizaciones oficiales investigadas (para `v2.5+`)
+## 3. Optimizaciones oficiales aplicadas en `v2.5.0` (Android) y `v0.2` (Windows)
 
-1. **`Choreographer.postFrameCallback()` en lugar de `Handler.postDelayed(16)`:**
-   - Fuente oficial Android: sincroniza el movimiento del puntero directamente al pulso **VSYNC** del panel (escala solo a 60 / 90 / 120 Hz sin desfase ni micro-tirones).
-   - *Regla:* usar `Choreographer` solo mientras la palanca está fuera de la zona muerta o hay animación activa (0 CPU en reposo).
-2. **`BluetoothGatt.setPreferredPhy(PHY_LE_2M, PHY_LE_2M, PHY_OPTION_NO_PREFERRED)`:**
-   - Disponible desde Android 8 (API 26); consultar primero `BluetoothAdapter.isLe2MPhySupported()` y escuchar `onPhyUpdate()` con respaldo automático a `PHY_LE_1M`.
-   - Duplica la tasa de radio (`1 → 2 Mbps`), acortando el tiempo de transmisión y el consumo de radio por paquete (complementa `CONNECTION_PRIORITY_HIGH`, no lo reemplaza).
-3. **Reutilizar `Paint`, `RectF` y `Path` en `BallArt.drawCenterRing()`:** cero asignaciones de memoria durante animaciones o cambios de modo.
-4. **Windows (`pokeball_windows.py`):** agregar `pystray` o icono ligero opcional en bandeja del sistema con estado de conexión, batería y botón pausar/calibrar.
-5. **Seguridad y mantenimiento:** mantener siempre el paquete definitivo `com.alfredogomez.pokeballmouse`, cero permisos invasivos (`QUERY_ALL_PACKAGES`, `USAGE_STATS`, `canRetrieveWindowContent=false`), y la llave de firma oficial **fuera** del repo, Drive y buzón.
+1. **`Choreographer.postFrameCallback()` (APLICADO en Android `v2.5.0`):**
+   - Sincroniza el movimiento del puntero directamente al pulso **VSYNC** del panel (escala automático a 60 / 90 / 120 Hz con `frameTimeNanos`, sin desfase de `Handler.postDelayed`).
+2. **`BluetoothGatt.setPreferredPhy(PHY_LE_2M, PHY_LE_2M, PHY_OPTION_NO_PREFERRED)` (APLICADO en Android `v2.5.0`):**
+   - Verifica `BluetoothAdapter.isLe2MPhySupported()` y registra el resultado en `onPhyUpdate()` con respaldo automático a `PHY_LE_1M`.
+   - Duplica la tasa del radio (`1 → 2 Mbps`), reduciendo tiempo de transmisión y consumo junto a `CONNECTION_PRIORITY_HIGH`.
+3. **Buffers reutilizables en `BallArt.drawCenterRing()` (APLICADO en Android `v2.5.0`):** cero asignaciones `Paint`/`RectF`/`Path` por frame.
+4. **Windows `bleak` WinRT `use_cached_services=True` + dirección guardada (APLICADO en Windows `v0.2`):** evita re-escanear `12 s` y releer la tabla GATT en cada ciclo de `30.4 s` de la bola (`<1 s` de reconexión). Además: filtro EMA, decaimiento `0.12 s`, keep-alive `15 s` y watchdog `25 s`.
+5. **Pendiente opcional (`v2.6+`):** efectos CGI/sprite del puntero (§161) e icono ligero en bandeja del sistema en Windows (`pystray`).
+6. **Seguridad y mantenimiento:** mantener siempre el paquete definitivo `com.alfredogomez.pokeballmouse`, cero permisos invasivos (`QUERY_ALL_PACKAGES`, `USAGE_STATS`, `canRetrieveWindowContent=false`), y la llave de firma oficial **fuera** del repo, Drive y buzón.

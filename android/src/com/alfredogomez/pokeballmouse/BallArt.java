@@ -181,18 +181,24 @@ public final class BallArt {
         drawCenterRing(canvas, cx, cy, r, batteryPct, scroll, scale, AppProfile.BASE);
     }
 
+    // Buffers reutilizables para evitar asignaciones por frame al dibujar el anillo.
+    private static final Paint RING_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final RectF RING_BOX = new RectF();
+    private static final Path RING_ARROW = new Path();
+
     /**
-     * Versión v2.3 del anillo central: más grueso y saturado con un halo
-     * oscuro fino para que se distinga con claridad a 34dp sin deformar la
-     * esfera, y flechitas 2D (arriba/abajo/izq/der) en modo scroll.
+     * Versión v2.5 del anillo central: más grueso y saturado con halo oscuro
+     * para que se distinga con claridad a 34dp sin deformar la esfera, y
+     * flechitas 2D en modo scroll. Cero asignaciones por frame.
      */
     public static void drawCenterRing(Canvas canvas, float cx, float cy, float r,
                                       int batteryPct, boolean scroll, float scale,
                                       AppProfile profile) {
         float ar = r * 0.320f * scale;
         float w = Math.max(3.2f, r * 0.135f * scale);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        RectF box = new RectF(cx - ar, cy - ar, cx + ar, cy + ar);
+        Paint p = RING_PAINT;
+        RectF box = RING_BOX;
+        box.set(cx - ar, cy - ar, cx + ar, cy + ar);
 
         // Respaldo oscuro más firme para que el color del anillo salte a la vista en 34dp.
         p.setStyle(Paint.Style.STROKE);
@@ -213,11 +219,8 @@ public final class BallArt {
 
             p.setStyle(Paint.Style.FILL);
             float ah = r * 0.105f * scale;
-            // Arriba
             drawArrow(canvas, p, cx, cy - ar - ah * 1.45f, 0f, ah);
-            // Abajo
             drawArrow(canvas, p, cx, cy + ar + ah * 1.45f, 180f, ah);
-            // Izquierda / derecha (scroll lateral 2D)
             drawArrow(canvas, p, cx - ar - ah * 1.45f, cy, -90f, ah);
             drawArrow(canvas, p, cx + ar + ah * 1.45f, cy, 90f, ah);
         } else if (batteryPct >= 0) {
@@ -235,12 +238,12 @@ public final class BallArt {
                                   float deg, float ah) {
         canvas.save();
         canvas.rotate(deg, tipX, tipY);
-        Path tri = new Path();
-        tri.moveTo(tipX, tipY);
-        tri.lineTo(tipX - ah * 0.72f, tipY + ah * 1.15f);
-        tri.lineTo(tipX + ah * 0.72f, tipY + ah * 1.15f);
-        tri.close();
-        canvas.drawPath(tri, p);
+        RING_ARROW.reset();
+        RING_ARROW.moveTo(tipX, tipY);
+        RING_ARROW.lineTo(tipX - ah * 0.72f, tipY + ah * 1.15f);
+        RING_ARROW.lineTo(tipX + ah * 0.72f, tipY + ah * 1.15f);
+        RING_ARROW.close();
+        canvas.drawPath(RING_ARROW, p);
         canvas.restore();
     }
 }

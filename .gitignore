@@ -5,3 +5,7 @@
 build/
 __pycache__/
 .env
+
+windows/last_device.json
+windows/pokeball_windows.log
+windows/.venv/

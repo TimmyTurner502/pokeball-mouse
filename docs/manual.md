@@ -12,22 +12,28 @@
 4. En la app: activa el permiso de mostrar sobre otras apps y el servicio de accesibilidad «Poké Ball Mouse». Si aparece en gris («configuración restringida»): Ajustes → Aplicaciones → Poké Ball Mouse → menú → Permitir configuración restringida.
 5. Toca «Activar mouse». Desde ahí funciona aunque cierres la app: presiona el botón rojo y se reconecta sola.
 
-## Controles (v2.3)
+## Controles (v2.5.0)
 | Acción | Qué hace |
 |---|---|
-| Palanca | Mueve el puntero |
+| Palanca | Mueve el puntero (sincronizado VSYNC con `Choreographer` + `setTranslationX/Y`) |
 | Presionar palanca (toque) | Clic |
 | Presionar palanca (doble) | Doble clic (en TikTok/Reels = Like) |
 | Presionar palanca (mantener) | Clic largo · mantener y mover = arrastrar |
 | Botón rojo corto | Atrás |
 | Botón rojo mantenido 1 s | Inicio |
-| Doble toque botón rojo | Entra/sale del **modo Scroll 2D / perfil** (en **Cámara** = toma foto) |
-| En Scroll 2D, palanca | Arriba/abajo e izquierda/derecha (con bloqueo de eje) |
-| En Música / NouTube | Izq/der = canción ant/sig, arriba/abajo = volumen, clic = play/pausa |
-| En Galería / Mapas | Izq/der = foto/mover, arriba/abajo = zoom pinch |
+| Doble toque botón rojo | Entra/sale del **modo Scroll 2D / perfil** (persistente; en **Cámara** = toma foto) |
+| En Scroll 2D, palanca | Arriba/abajo e izquierda/derecha (con bloqueo de eje y protección de bordes) |
+| En Música / Musicolet / NouTube | Izq/der = canción ant/sig (`ACTION_MEDIA_BUTTON` dirigido + `AudioManager`), arriba/abajo = volumen, clic = play/pausa |
+| En Video / Xuper | Izq/der = adelantar/atrasar, arriba/abajo = volumen, clic = play/pausa |
+| En Galería / Mapas | Izq/der = foto/mover, arriba/abajo = zoom pinch de 2 dedos |
 | En Cámara | Doble toque rojo = foto, arriba/abajo = zoom pinch |
 
-El anillo central es más grueso y con halo oscuro para verse claro a `34dp`: verde/amarillo/rojo = batería, azul con 4 flechas = Scroll 2D, violeta = Música, cian = Cámara. El botón se pone ámbar al hacer clic.
+El anillo central es más grueso y con halo oscuro para verse claro a `34dp`: verde/amarillo/rojo = batería (en vivo en Android 8–15), azul con 4 flechas = Scroll 2D, violeta = Música, cian = Cámara. El botón se pone ámbar al hacer clic.
+
+La app incluye una tarjeta **«Perfiles por app»** y diagnóstico BLE en vivo (último dato, intervalo estimado, reconexiones del watchdog).
+
+## Windows (PC, v0.2)
+Ver `windows/README.md`: instalación única con `instalar_windows.ps1`, auto-inicio silencioso (`pythonw.exe` en `Startup`), reconexión directa en `<1 s` con `winrt={"use_cached_services": True}`, Scroll 2D y perfiles por ventana activa.
 
 ## Límites honestos
 - No funciona en pantalla de bloqueo ni para PIN/contraseñas.

@@ -1,8 +1,15 @@
-# Poké Ball Mouse para Windows (v0.1)
+# Poké Ball Mouse para Windows (v0.2)
 
 Traductor ultraligero en Python: `bleak` para Bluetooth LE (WinRT nativo) + Win32 `SendInput` (`ctypes`) para mover el puntero, clic, doble clic, arrastrar, **scroll 2D (vertical + horizontal)**, teclas multimedia y perfiles automáticos por ventana activa.
 
 Usa exactamente el protocolo BLE documentado en `../docs/protocolo-ble.md` (sin certificación SFIDA, sin red, sin cuentas, sin drivers externos).
+
+## Novedades v0.2 (aprendido en hardware real)
+- **Reconexión rápida (`<1 s`):** guarda la dirección BLE en `last_device.json` y conecta directo con `winrt={"use_cached_services": True}` (evita el escaneo de 12 s y la relectura de servicios en cada ciclo de 30.4 s del firmware de la bola).
+- **Cero deriva fantasma:** filtro EMA (`0.35 / 0.65`) + decaimiento automático si un paquete tarda `>0.12 s`.
+- **Keep-alive + Watchdog:** lectura de batería cada `15 s` y reconexión automática si pasan `25 s` sin datos.
+- **Scroll persistente:** no se desactiva durante las micro-reconexiones de la bola.
+- **Tolerancia a Bluetooth apagado:** espera silenciosamente hasta que enciendas el Bluetooth.
 
 ## Instalación única (auto-inicio y reconexión automática)
 Ejecuta **una sola vez** desde PowerShell:

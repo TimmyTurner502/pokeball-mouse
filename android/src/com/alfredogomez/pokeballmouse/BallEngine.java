@@ -486,6 +486,14 @@ public final class BallEngine {
                 // §167: pedir intervalo BLE rápido desde el inicio para evitar lag tras reconectar.
                 try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
                 catch (SecurityException ignored) {}
+                // v2.5.0: solicitar LE 2M PHY si el hardware lo soporta (duplica tasa 1->2 Mbps).
+                if (adapter != null && adapter.isLe2MPhySupported()) {
+                    try {
+                        g.setPreferredPhy(BluetoothDevice.PHY_LE_2M,
+                                BluetoothDevice.PHY_LE_2M,
+                                BluetoothDevice.PHY_OPTION_NO_PREFERRED);
+                    } catch (SecurityException ignored) {}
+                }
                 setStatus("conectada, descubriendo servicios…");
                 log("Conectado (status " + status + ", prioridad BLE HIGH). Descubriendo servicios…");
                 ui.removeCallbacks(staleWatchdog);
@@ -580,6 +588,18 @@ public final class BallEngine {
                 log("Listo (prioridad BLE HIGH). Palanca = puntero/scroll 2D, clic, doble clic, arrastrar.");
                 opDone();
             });
+        }
+
+        @Override public void onPhyUpdate(BluetoothGatt g, int txPhy, int rxPhy, int status) {
+            log("PHY negociado (status " + status + "): TX=" + phyName(txPhy)
+                    + " RX=" + phyName(rxPhy));
+        }
+
+        private String phyName(int phy) {
+            if (phy == BluetoothDevice.PHY_LE_2M) return "2M";
+            if (phy == BluetoothDevice.PHY_LE_1M) return "1M";
+            if (phy == BluetoothDevice.PHY_LE_CODED) return "CODED";
+            return String.valueOf(phy);
         }
 
         @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {

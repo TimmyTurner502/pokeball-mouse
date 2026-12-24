@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -82,12 +83,18 @@ public class MouseAccessibilityService extends AccessibilityService {
     private long lastScrollMs = 0L;
     private long lastActionMs = 0L;
     private long lastTickMs = 0L;
+    private long lastFrameNanos = 0L;
+    private boolean choreographerActive = false;
     private float smoothX = 0f, smoothY = 0f;
 
-    private final Runnable tick = new Runnable() {
-        @Override public void run() {
-            poll();
-            handler.postDelayed(this, TICK_MS);
+    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
+        @Override public void doFrame(long frameTimeNanos) {
+            if (!choreographerActive) return;
+            long dtMs = lastFrameNanos == 0L ? TICK_MS
+                    : Math.max(1L, Math.min(100L, (frameTimeNanos - lastFrameNanos) / 1_000_000L));
+            lastFrameNanos = frameTimeNanos;
+            poll(dtMs);
+            if (choreographerActive) Choreographer.getInstance().postFrameCallback(this);
         }
     };
 
@@ -109,7 +116,9 @@ public class MouseAccessibilityService extends AccessibilityService {
         BallState.autoProfilesEnabled = autoProfilesPref(this);
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        handler.post(tick);
+        choreographerActive = true;
+        lastFrameNanos = 0L;
+        Choreographer.getInstance().postFrameCallback(frameCallback);
         if (BallState.mouseEnabled) MouseService.start(this);
     }
 
@@ -135,7 +144,8 @@ public class MouseAccessibilityService extends AccessibilityService {
 
     @Override public boolean onUnbind(Intent intent) {
         BallState.accessibilityReady = false;
-        handler.removeCallbacks(tick);
+        choreographerActive = false;
+        Choreographer.getInstance().removeFrameCallback(frameCallback);
         endDragIfActive();
         hideOverlay();
         return super.onUnbind(intent);
@@ -146,9 +156,8 @@ public class MouseAccessibilityService extends AccessibilityService {
                 && System.currentTimeMillis() - BallState.lastPacketMs < 2000;
     }
 
-    private void poll() {
+    private void poll(long dt) {
         long now = System.currentTimeMillis();
-        long dt = lastTickMs == 0 ? TICK_MS : Math.min(100, now - lastTickMs);
         lastTickMs = now;
 
         if (!BallState.mouseEnabled) {
