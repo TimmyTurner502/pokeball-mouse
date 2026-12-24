@@ -65,7 +65,8 @@ public final class BallEngine {
     // Servicio estándar BLE Battery (la v1.1 ya leyó 47% en la prueba real).
     private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATTERY_CHAR = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
-    private static final long BATTERY_POLL_MS = 60000L;
+    private static final long BATTERY_POLL_MS = 15000L; // keep-alive GATT de solo lectura (< 30 s)
+    private static final long FAST_RECONNECT_DELAY_MS = 300L;
     private static final long STALE_WATCHDOG_CHECK_MS = 5000L;
     private static final long STALE_INPUT_TIMEOUT_MS = 25000L;
     // Rangos de ejes observados por la comunidad (ver PROTOCOLO.md).
@@ -133,11 +134,11 @@ public final class BallEngine {
             if (phase == PHASE_CONNECTED) ui.postDelayed(this, STALE_WATCHDOG_CHECK_MS);
         }
     };
-    // Relectura suave de batería cada 60 s si la bola no notifica cambios.
+    // Keep-alive suave de solo lectura cada 15 s (evita timeout de 30 s del firmware
+    // cuando la bola no recibe ninguna lectura GATT) y mantiene la batería al día.
     private final Runnable batteryPoll = new Runnable() {
         @Override public void run() {
-            if (phase == PHASE_CONNECTED && gatt != null && batteryChar != null
-                    && !batteryNotify) {
+            if (phase == PHASE_CONNECTED && gatt != null && batteryChar != null) {
                 enqueueRead(gatt, batteryChar);
             }
             if (phase == PHASE_CONNECTED) ui.postDelayed(this, BATTERY_POLL_MS);
@@ -501,7 +502,7 @@ public final class BallEngine {
                     phase = PHASE_IDLE;
                     setStatus("desconectada");
                     if (wasConnected && !userDisconnected) {
-                        ui.postDelayed(BallEngine.this::maybeAutoConnect, 2000);
+                        ui.postDelayed(BallEngine.this::maybeAutoConnect, FAST_RECONNECT_DELAY_MS);
                     }
                 }
             }
