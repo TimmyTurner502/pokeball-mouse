@@ -47,8 +47,8 @@ public class MouseAccessibilityService extends AccessibilityService {
     private static final float DEADZONE = 0.14f;
     private static final long TICK_MS = 16;
     private static final long IDLE_POLL_MS = 40; // ~25 Hz liviano en reposo (0% CPU)
-    private static final long DOUBLE_TAP_MS = 400;
-    private static final long LONG_PRESS_MS = 1000;
+    private static final long DOUBLE_TAP_MS = 220; // más rápido: Atrás responde casi al instante
+    private static final long LONG_PRESS_MS = 800;
     private static final long STICK_HOLD_MS = 420;
     private static final long DRAG_MOVE_THRESHOLD_PX = 14;
 
@@ -319,28 +319,14 @@ public class MouseAccessibilityService extends AccessibilityService {
             pulseCursor();
             return;
         }
-        if (now - lastJoyClickMs <= DOUBLE_TAP_MS && pendingJoyTap != null) {
-            cancelPendingJoyTap();
-            lastJoyClickMs = 0L;
-            // Doble clic: en TikTok/Reels = Like (doble toque al centro); en resto = doble clic en puntero.
-            if (BallState.scrollMode && profile == AppProfile.REELS) {
-                DisplayMetrics dm = getResources().getDisplayMetrics();
-                doubleTapAt(dm.widthPixels / 2f, dm.heightPixels / 2f);
-            } else {
-                doubleTapAt(BallState.cursorX, BallState.cursorY);
-            }
+        // v2.6.1: CERO retraso (0 ms) en cada clic.
+        // Dos clics seguidos rápidos actúan nativamente como doble clic / Like en cualquier app.
+        cancelPendingJoyTap();
+        if (BallState.scrollMode && profile == AppProfile.REELS) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            tapAt(dm.widthPixels / 2f, dm.heightPixels / 2f);
         } else {
-            lastJoyClickMs = now;
-            pendingJoyTap = () -> {
-                pendingJoyTap = null;
-                if (BallState.scrollMode && profile == AppProfile.REELS) {
-                    DisplayMetrics dm = getResources().getDisplayMetrics();
-                    tapAt(dm.widthPixels / 2f, dm.heightPixels / 2f);
-                } else {
-                    tapAtCursor();
-                }
-            };
-            handler.postDelayed(pendingJoyTap, DOUBLE_TAP_MS);
+            tapAtCursor();
         }
     }
 

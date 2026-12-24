@@ -17,7 +17,7 @@ rm -rf build && mkdir -p build/gen build/classes build/dex
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -I "$PLATFORM" --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version 35 \
-  --version-code 16 --version-name 2.6.0-mouse \
+  --version-code 17 --version-name 2.6.1-mouse \
   --java build/gen -o build/unsigned.apk build/res.zip
 
 find src build/gen -name '*.java' > build/sources.txt
