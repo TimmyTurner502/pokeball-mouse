@@ -505,7 +505,26 @@ public class MouseAccessibilityService extends AccessibilityService {
         return Math.max(lo, Math.min(hi, v));
     }
 
-    // ---------- Gestos ----------
+    // ---------- Gestos (blindados: nunca coordenadas negativas ni fuera de pantalla) ----------
+    private boolean safeDispatch(GestureDescription g) {
+        if (g == null) return false;
+        try {
+            return dispatchGesture(g, null, null);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private float safeX(float x) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        return clamp(x, 2f, Math.max(2f, dm.widthPixels - 3f));
+    }
+
+    private float safeY(float y) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        return clamp(y, 2f, Math.max(2f, dm.heightPixels - 3f));
+    }
+
     private void tapAtCursor() {
         pulseCursor();
         tapAt(BallState.cursorX, BallState.cursorY);
@@ -513,57 +532,60 @@ public class MouseAccessibilityService extends AccessibilityService {
 
     private void tapAt(float x, float y) {
         Path p = new Path();
-        p.moveTo(x, y);
+        p.moveTo(safeX(x), safeY(y));
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 60))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     private void doubleTapAt(float x, float y) {
         pulseCursor();
+        float sx = safeX(x), sy = safeY(y);
         Path p1 = new Path();
-        p1.moveTo(x, y);
+        p1.moveTo(sx, sy);
         Path p2 = new Path();
-        p2.moveTo(x, y);
+        p2.moveTo(sx, sy);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p1, 0, 50))
                 .addStroke(new GestureDescription.StrokeDescription(p2, 110, 50))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     private void longPressAtCursor() {
         pulseCursor();
         Path p = new Path();
-        p.moveTo(BallState.cursorX, BallState.cursorY);
+        p.moveTo(safeX(BallState.cursorX), safeY(BallState.cursorY));
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 650))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     private void startDrag(float x, float y) {
         pulseCursor();
+        float sx = safeX(x), sy = safeY(y);
         Path p = new Path();
-        p.moveTo(x, y);
+        p.moveTo(sx, sy);
         activeDragStroke = new GestureDescription.StrokeDescription(p, 0, 60, true);
-        lastDragX = x;
-        lastDragY = y;
+        lastDragX = sx;
+        lastDragY = sy;
         lastDragStepMs = System.currentTimeMillis();
-        dispatchGesture(new GestureDescription.Builder().addStroke(activeDragStroke).build(), null, null);
+        safeDispatch(new GestureDescription.Builder().addStroke(activeDragStroke).build());
     }
 
     private void continueDrag(float x, float y) {
         if (activeDragStroke == null) return;
+        float nx = safeX(x), ny = safeY(y);
         Path p = new Path();
-        p.moveTo(lastDragX, lastDragY);
-        p.lineTo(x, y);
+        p.moveTo(safeX(lastDragX), safeY(lastDragY));
+        p.lineTo(nx, ny);
         try {
             activeDragStroke = activeDragStroke.continueStroke(p, 0, 55, true);
-            lastDragX = x;
-            lastDragY = y;
-            dispatchGesture(new GestureDescription.Builder().addStroke(activeDragStroke).build(), null, null);
+            lastDragX = nx;
+            lastDragY = ny;
+            safeDispatch(new GestureDescription.Builder().addStroke(activeDragStroke).build());
         } catch (RuntimeException e) {
             activeDragStroke = null;
             joyDragging = false;
@@ -573,11 +595,11 @@ public class MouseAccessibilityService extends AccessibilityService {
     private void endDragIfActive() {
         if (activeDragStroke == null) return;
         Path p = new Path();
-        p.moveTo(lastDragX, lastDragY);
-        p.lineTo(BallState.cursorX, BallState.cursorY);
+        p.moveTo(safeX(lastDragX), safeY(lastDragY));
+        p.lineTo(safeX(BallState.cursorX), safeY(BallState.cursorY));
         try {
             GestureDescription.StrokeDescription fin = activeDragStroke.continueStroke(p, 0, 40, false);
-            dispatchGesture(new GestureDescription.Builder().addStroke(fin).build(), null, null);
+            safeDispatch(new GestureDescription.Builder().addStroke(fin).build());
         } catch (RuntimeException ignored) {}
         activeDragStroke = null;
     }
@@ -585,31 +607,47 @@ public class MouseAccessibilityService extends AccessibilityService {
     /** dirY: +1 dedo baja (sube la página), -1 dedo sube (baja la página). */
     private void scrollVertical(float dirY, float strength) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        float dist = dm.heightPixels * (0.18f + 0.30f * strength);
-        float cx = BallState.cursorX;
-        float cy = clamp(BallState.cursorY, dist * 0.6f, dm.heightPixels - dist * 0.6f);
+        float maxW = dm.widthPixels, maxH = dm.heightPixels;
+        float margin = Math.max(16f, maxH * 0.08f);
+        float dist = maxH * (0.20f + 0.30f * strength);
+        float cx = safeX(BallState.cursorX);
+        float y0 = clamp(BallState.cursorY, margin, maxH - margin);
+        float y1 = clamp(y0 + dirY * dist, margin, maxH - margin);
+        // Si el puntero estaba muy pegado al borde, recentrar el recorrido del swipe.
+        if (Math.abs(y1 - y0) < maxH * 0.16f) {
+            y0 = dirY > 0 ? maxH * 0.25f : maxH * 0.75f;
+            y1 = dirY > 0 ? maxH * 0.75f : maxH * 0.25f;
+        }
         Path p = new Path();
-        p.moveTo(cx, cy);
-        p.lineTo(cx, cy + dirY * dist);
+        p.moveTo(cx, y0);
+        p.lineTo(cx, y1);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 200))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     /** dirX: -1 dedo va a la izquierda (avanza a la derecha), +1 dedo va a la derecha. */
     private void swipeHorizontal(float dirX, float strength) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        float dist = dm.widthPixels * (0.28f + 0.32f * strength);
-        float cy = BallState.cursorY;
-        float cx = clamp(BallState.cursorX, dist * 0.6f, dm.widthPixels - dist * 0.6f);
+        float maxW = dm.widthPixels, maxH = dm.heightPixels;
+        float margin = Math.max(16f, maxW * 0.08f);
+        float dist = maxW * (0.30f + 0.35f * strength);
+        float cy = safeY(BallState.cursorY);
+        float x0 = clamp(BallState.cursorX, margin, maxW - margin);
+        float x1 = clamp(x0 + dirX * dist, margin, maxW - margin);
+        // Si el puntero estaba pegado al borde lateral, usar un recorrido centrado completo.
+        if (Math.abs(x1 - x0) < maxW * 0.22f) {
+            x0 = dirX > 0 ? maxW * 0.18f : maxW * 0.82f;
+            x1 = dirX > 0 ? maxW * 0.82f : maxW * 0.18f;
+        }
         Path p = new Path();
-        p.moveTo(cx, cy);
-        p.lineTo(cx + dirX * dist, cy);
+        p.moveTo(x0, cy);
+        p.lineTo(x1, cy);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 220))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     private void pinchZoomAtCenter(boolean zoomIn) {
@@ -619,8 +657,8 @@ public class MouseAccessibilityService extends AccessibilityService {
 
     private void pinchZoomAtCursor(boolean zoomIn) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        float cx = clamp(BallState.cursorX, 180f, dm.widthPixels - 180f);
-        float cy = clamp(BallState.cursorY, 180f, dm.heightPixels - 180f);
+        float cx = clamp(BallState.cursorX, 260f, Math.max(260f, dm.widthPixels - 260f));
+        float cy = clamp(BallState.cursorY, 260f, Math.max(260f, dm.heightPixels - 260f));
         pinchZoomAt(cx, cy, zoomIn);
     }
 
@@ -628,17 +666,18 @@ public class MouseAccessibilityService extends AccessibilityService {
         float near = 70f, far = 240f;
         float s0 = zoomIn ? near : far;
         float s1 = zoomIn ? far : near;
+        float sy = safeY(cy);
         Path p1 = new Path();
-        p1.moveTo(cx - s0, cy);
-        p1.lineTo(cx - s1, cy);
+        p1.moveTo(safeX(cx - s0), sy);
+        p1.lineTo(safeX(cx - s1), sy);
         Path p2 = new Path();
-        p2.moveTo(cx + s0, cy);
-        p2.lineTo(cx + s1, cy);
+        p2.moveTo(safeX(cx + s0), sy);
+        p2.lineTo(safeX(cx + s1), sy);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p1, 0, 240))
                 .addStroke(new GestureDescription.StrokeDescription(p2, 0, 240))
                 .build();
-        dispatchGesture(g, null, null);
+        safeDispatch(g);
     }
 
     static class CursorView extends View {
