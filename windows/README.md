@@ -4,16 +4,24 @@ Traductor ultraligero en Python: `bleak` para Bluetooth LE (WinRT nativo) + Win3
 
 Usa exactamente el protocolo BLE documentado en `../docs/protocolo-ble.md` (sin certificación SFIDA, sin red, sin cuentas, sin drivers externos).
 
-## Instalación y uso
+## Instalación única (auto-inicio y reconexión automática)
+Ejecuta **una sola vez** desde PowerShell:
 ```powershell
 cd windows
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python pokeball_windows.py
+powershell -ExecutionPolicy Bypass -File .\instalar_windows.ps1
 ```
 
-Presiona el botón rojo de la Poké Ball Plus para despertarla y conectar.
+Qué hace:
+1. Crea `.venv` aislado e instala `bleak` (si tienes `uv`, lo usa automáticamente para ahorrar disco).
+2. Crea un acceso directo silencioso (`pythonw.exe`, sin ventana negra) en tu carpeta de **Inicio de Windows** (`Startup`).
+3. Arranca en segundo plano: cada vez que enciendas la PC y presiones el botón rojo de la Poké Ball Plus, **se conecta sola y empieza a funcionar**.
+4. Usa un mutex de instancia única para no duplicar clics/scroll si se lanza dos veces.
+5. Registro en `windows/pokeball_windows.log`.
+
+## Desinstalar / detener
+```powershell
+powershell -ExecutionPolicy Bypass -File .\desinstalar_windows.ps1
+```
 
 ## Controles
 | Acción | Qué hace |

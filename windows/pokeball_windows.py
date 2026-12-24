@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 from ctypes import wintypes
+import logging
 import math
 import os
 import sys
@@ -400,25 +401,56 @@ async def find_pokeball():
     return None
 
 
+LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pokeball_windows.log")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(message)s",
+    handlers=[
+        logging.FileHandler(LOG_PATH, encoding="utf-8"),
+        *([] if sys.stdout is None else [logging.StreamHandler(sys.stdout)]),
+    ],
+)
+log = logging.getLogger("pokeball-mouse")
+
+MUTEX_NAME = "Global\\PokeballMouseWindowsSingleInstance"
+ERROR_ALREADY_EXISTS = 183
+
+
+def acquire_single_instance() -> bool:
+    """Evita ejecutar dos instancias simultáneas (doble clic/scroll)."""
+    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not handle:
+        return True
+    last_err = kernel32.GetLastError()
+    if last_err == ERROR_ALREADY_EXISTS:
+        return False
+    # Mantener referencia viva mientras corre el proceso
+    acquire_single_instance._handle = handle  # type: ignore[attr-defined]
+    return True
+
+
 async def run() -> None:
+    if not acquire_single_instance():
+        log.info("Ya hay una instancia de Poké Ball Mouse ejecutándose. Saliendo.")
+        return
     translator = PokeballTranslator()
+    log.info("Poké Ball Mouse iniciado en segundo plano. Esperando «Pokemon PBP»…")
     while True:
         dev = await find_pokeball()
         if dev is None:
-            print("No encontrada. Reintento en 5 s… (Ctrl+C para salir)")
+            log.info("No encontrada. Reintento en 5 s…")
             await asyncio.sleep(5.0)
             continue
 
-        print(f"Conectando a {dev.name} ({dev.address})…")
+        log.info(f"Conectando a {dev.name} ({dev.address})…")
         try:
             async with BleakClient(dev) as client:
-                print("Conectada. Suscribiendo características NOTIFY/INDICATE…")
-                # Batería inicial si está disponible
+                log.info("Conectada. Suscribiendo características NOTIFY/INDICATE…")
                 try:
                     raw_batt = await client.read_gatt_char(BATTERY_CHAR_UUID)
                     if raw_batt:
                         translator.battery_pct = int(raw_batt[0])
-                        print(f"Batería de la bola: {translator.battery_pct}%")
+                        log.info(f"Batería de la bola: {translator.battery_pct}%")
                 except Exception:
                     pass
 
@@ -432,19 +464,15 @@ async def run() -> None:
                             except Exception:
                                 pass
 
-                print("¡Listo! Controles:")
-                print("  Palanca: mover puntero (o Scroll 2D / Música / Slides)")
-                print("  Presionar palanca: clic | doble: doble clic | mantener: arrastrar")
-                print("  Botón rojo corto: Atrás | mantenido 1 s: Inicio | doble: alternar modo")
-                print("  Ctrl+C para salir.")
+                log.info("¡Listo! Controles activos (Mouse / Scroll 2D / Perfiles).")
                 while client.is_connected:
                     translator.tick()
                     await asyncio.sleep(TICK_SEC)
         except KeyboardInterrupt:
-            print("\nSaliendo…")
+            log.info("Saliendo…")
             return
         except Exception as exc:
-            print(f"Desconectada ({exc}). Reintentando en 3 s…")
+            log.info(f"Desconectada ({exc}). Reintentando en 3 s…")
             await asyncio.sleep(3.0)
 
 
