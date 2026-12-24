@@ -5,6 +5,7 @@ public final class BallState {
     private BallState() {}
 
     public static volatile boolean mouseEnabled = false;
+    public static volatile boolean autoProfilesEnabled = true;
     public static volatile boolean connected = false;
     public static volatile float joyX = 0f;      // -1..1, ya con centro restado
     public static volatile float joyY = 0f;      // -1..1 (positivo = palanca hacia arriba)
@@ -13,6 +14,8 @@ public final class BallState {
     public static volatile long lastPacketMs = 0L;
     public static volatile boolean accessibilityReady = false;
     public static volatile boolean scrollMode = false;
+    public static volatile String activePackage = "";
+    public static volatile AppProfile activeProfile = AppProfile.BASE;
     public static volatile float cursorX = -1f;  // px; -1 = aun sin colocar (centro)
     public static volatile float cursorY = -1f;
     public static volatile long clickPulseMs = 0L; // animación del botón central al clic

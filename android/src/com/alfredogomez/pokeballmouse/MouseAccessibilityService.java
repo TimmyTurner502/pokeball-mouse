@@ -4,35 +4,41 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
 
 /**
- * Mouse en cualquier app: puntero visible en overlay + gestos de accesibilidad.
- * - Palanca: mueve el puntero, velocidad proporcional (zona muerta 15%).
- * - Presionar palanca: toque (clic) donde está el puntero.
- * - Botón rojo: Atrás (con espera breve para detectar doble toque).
+ * Mouse en cualquier app (v2.3): puntero CGI visible en overlay + gestos
+ * de accesibilidad + Scroll 2D (vertical + lateral) + perfiles por app.
+ *
+ * Controles globales:
+ * - Palanca: mueve el puntero (velocidad proporcional, zona muerta 15%).
+ * - Presionar palanca (toque): clic. Doble presión rápida: doble clic
+ *   (en TikTok/Reels = Like). Mantener palanca: clic largo / arrastrar.
+ * - Botón rojo corto: Atrás.
  * - Botón rojo mantenido 1 s: Inicio.
- * - Doble toque rápido del botón rojo: alterna modo scroll
- *   (palanca arriba/abajo desplaza donde está el puntero).
- * Solo actúa si el interruptor de la app está encendido y la bola conectada.
- * No lee contenido de pantalla (canRetrieveWindowContent=false).
+ * - Doble toque rápido del botón rojo: alterna Mouse ↔ Scroll 2D / modo
+ *   del perfil (en Cámara: dispara foto).
+ *
+ * No lee contenido de pantalla (canRetrieveWindowContent=false); solo lee
+ * event.getPackageName() de TYPE_WINDOW_STATE_CHANGED para elegir perfil.
  */
 public class MouseAccessibilityService extends AccessibilityService {
 
@@ -40,20 +46,38 @@ public class MouseAccessibilityService extends AccessibilityService {
     private static final long TICK_MS = 20;
     private static final long DOUBLE_TAP_MS = 400;
     private static final long LONG_PRESS_MS = 1000;
+    private static final long STICK_HOLD_MS = 420;
+    private static final long DRAG_MOVE_THRESHOLD_PX = 14;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
+    private AudioManager audio;
     private CursorView cursorView;
     private WindowManager.LayoutParams cursorParams;
     private boolean overlayShown = false;
 
-    private boolean prevJoyPressed = false;
+    // Estado botón rojo
     private boolean prevTopPressed = false;
     private long topDownMs = 0L;
     private boolean topLongFired = false;
     private long lastShortReleaseMs = 0L;
     private Runnable pendingBack = null;
+
+    // Estado botón palanca (clic, doble clic, clic largo, arrastrar)
+    private boolean prevJoyPressed = false;
+    private long joyDownMs = 0L;
+    private float joyDownX = 0f, joyDownY = 0f;
+    private boolean joyDragging = false;
+    private boolean joyLongFired = false;
+    private long lastJoyClickMs = 0L;
+    private Runnable pendingJoyTap = null;
+    private GestureDescription.StrokeDescription activeDragStroke = null;
+    private float lastDragX = 0f, lastDragY = 0f;
+    private long lastDragStepMs = 0L;
+
+    // Scroll 2D / acciones repetidas
     private long lastScrollMs = 0L;
+    private long lastActionMs = 0L;
     private long lastTickMs = 0L;
 
     private final Runnable tick = new Runnable() {
@@ -63,22 +87,55 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
     };
 
+    public static boolean autoProfilesPref(Context ctx) {
+        return ctx.getSharedPreferences("mouse", Context.MODE_PRIVATE)
+                .getBoolean("auto_profiles", true);
+    }
+
+    public static void setAutoProfilesPref(Context ctx, boolean on) {
+        ctx.getSharedPreferences("mouse", Context.MODE_PRIVATE).edit()
+                .putBoolean("auto_profiles", on).apply();
+        BallState.autoProfilesEnabled = on;
+        if (!on) BallState.activeProfile = AppProfile.BASE;
+    }
+
     @Override protected void onServiceConnected() {
         BallState.accessibilityReady = true;
         BallState.mouseEnabled = MouseService.mouseEnabledPref(this);
+        BallState.autoProfilesEnabled = autoProfilesPref(this);
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         handler.post(tick);
-        // Si el mouse quedó encendido, retomar el servicio BLE sin abrir la app.
         if (BallState.mouseEnabled) MouseService.start(this);
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { /* no leemos eventos */ }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence pkgCs = event.getPackageName();
+        if (pkgCs == null) return;
+        String pkg = pkgCs.toString();
+        if (pkg.isEmpty() || pkg.equals(getPackageName()) || pkg.equals("com.android.systemui")) return;
+        if (pkg.equals(BallState.activePackage)) return;
+
+        BallState.activePackage = pkg;
+        AppProfile next = BallState.autoProfilesEnabled ? AppProfile.forPackage(pkg) : AppProfile.BASE;
+        if (next != BallState.activeProfile) {
+            BallState.activeProfile = next;
+            // En Música activamos el modo control automáticamente para comodidad de Freddy;
+            // en Xuper/Video/Launcher/Base arrancamos en Mouse salvo que ya esté en Scroll.
+            if (next == AppProfile.MUSIC && BallState.autoProfilesEnabled) {
+                BallState.scrollMode = true;
+            }
+            if (cursorView != null) cursorView.invalidate();
+        }
+    }
 
     @Override public void onInterrupt() { }
 
     @Override public boolean onUnbind(Intent intent) {
         BallState.accessibilityReady = false;
         handler.removeCallbacks(tick);
+        endDragIfActive();
         hideOverlay();
         return super.onUnbind(intent);
     }
@@ -94,6 +151,7 @@ public class MouseAccessibilityService extends AccessibilityService {
         lastTickMs = now;
 
         if (!BallState.mouseEnabled) {
+            endDragIfActive();
             hideOverlay();
             prevJoyPressed = BallState.joyPressed;
             prevTopPressed = BallState.topPressed;
@@ -102,10 +160,13 @@ public class MouseAccessibilityService extends AccessibilityService {
         ensureOverlay();
         if (cursorView != null) cursorView.refreshIfChanged();
         if (!active()) {
+            endDragIfActive();
             prevJoyPressed = BallState.joyPressed;
             prevTopPressed = BallState.topPressed;
             return;
         }
+
+        AppProfile profile = BallState.autoProfilesEnabled ? BallState.activeProfile : AppProfile.BASE;
 
         // --- Botón rojo ---
         if (BallState.topPressed && !prevTopPressed) {
@@ -120,19 +181,16 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
         if (!BallState.topPressed && prevTopPressed && !topLongFired) {
             if (now - lastShortReleaseMs <= DOUBLE_TAP_MS && pendingBack != null) {
-                // Doble toque: alternar modo scroll, sin hacer Atrás.
                 cancelPendingBack();
-                BallState.scrollMode = !BallState.scrollMode;
                 lastShortReleaseMs = 0;
-                toast(BallState.scrollMode
-                        ? "Modo scroll: palanca arriba/abajo desplaza"
-                        : "Modo mouse: palanca mueve el puntero");
-                if (cursorView != null) {
-                    // Redibujo inmediato en AMBOS sentidos (bug 24-dic:
-                    // el anillo azul no se quitaba al salir de scroll).
-                    cursorView.invalidate();
-                    cursorView.postInvalidateDelayed(50);
-                    cursorView.postInvalidateDelayed(150);
+                if (profile == AppProfile.CAMERA) {
+                    // Decisión de Freddy: en Cámara, doble toque del botón rojo dispara foto.
+                    triggerCameraShutter();
+                    toast("Foto");
+                } else {
+                    BallState.scrollMode = !BallState.scrollMode;
+                    toast(scrollModeHint(profile));
+                    forceRedrawCursor();
                 }
             } else {
                 lastShortReleaseMs = now;
@@ -145,29 +203,220 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
         prevTopPressed = BallState.topPressed;
 
-        // --- Presionar palanca = clic en el puntero ---
-        if (BallState.joyPressed && !prevJoyPressed) tapAtCursor();
-        prevJoyPressed = BallState.joyPressed;
-
-        // --- Palanca ---
+        // --- Leer palanca ---
         float x = BallState.joyX, y = BallState.joyY;
         float mag = (float) Math.hypot(x, y);
+        float scaled = mag > DEADZONE ? Math.min(1f, (mag - DEADZONE) / (1f - DEADZONE)) : 0f;
+        float ux = mag > 0.001f ? x / mag : 0f;
+        float uy = mag > 0.001f ? y / mag : 0f;
+
+        // --- Botón de palanca: clic / doble clic / clic largo / arrastrar ---
+        if (BallState.joyPressed && !prevJoyPressed) {
+            joyDownMs = now;
+            joyDownX = BallState.cursorX;
+            joyDownY = BallState.cursorY;
+            joyDragging = false;
+            joyLongFired = false;
+        }
+        if (BallState.joyPressed && !BallState.scrollMode) {
+            // Si mantiene presionado y mueve -> arrastrar continuo (drag).
+            float moved = (float) Math.hypot(BallState.cursorX - joyDownX, BallState.cursorY - joyDownY);
+            if (!joyDragging && (moved >= DRAG_MOVE_THRESHOLD_PX || now - joyDownMs >= STICK_HOLD_MS)) {
+                if (moved >= DRAG_MOVE_THRESHOLD_PX) {
+                    cancelPendingJoyTap();
+                    joyDragging = true;
+                    startDrag(joyDownX, joyDownY);
+                } else if (!joyLongFired) {
+                    cancelPendingJoyTap();
+                    joyLongFired = true;
+                    longPressAtCursor();
+                }
+            }
+        }
+        if (!BallState.joyPressed && prevJoyPressed) {
+            if (joyDragging) {
+                endDragIfActive();
+                joyDragging = false;
+            } else if (!joyLongFired) {
+                handleJoyShortClick(now, profile);
+            }
+        }
+        prevJoyPressed = BallState.joyPressed;
+
         if (mag <= DEADZONE) return;
-        float scaled = Math.min(1f, (mag - DEADZONE) / (1f - DEADZONE));
-        float ux = x / mag, uy = y / mag;
 
         if (BallState.scrollMode) {
-            if (now - lastScrollMs >= 300 && Math.abs(y) > 0.35f) {
-                // Palanca arriba = subir en la página (dedo baja), como la rueda.
-                scrollAtCursor(y > 0 ? 1f : -1f, scaled);
-                lastScrollMs = now;
-            }
+            handleScrollOrProfileAxis(now, profile, x, y, scaled);
         } else {
             DisplayMetrics dm = getResources().getDisplayMetrics();
-            float maxSpeedPxPerSec = 950f * dm.density; // rápido al fondo, fino cerca del centro
+            float maxSpeedPxPerSec = 950f * dm.density;
             float speed = maxSpeedPxPerSec * scaled * scaled;
             moveCursor(ux * speed * dt / 1000f, -uy * speed * dt / 1000f);
+            if (joyDragging && now - lastDragStepMs >= 55) {
+                continueDrag(BallState.cursorX, BallState.cursorY);
+                lastDragStepMs = now;
+            }
         }
+    }
+
+    private String scrollModeHint(AppProfile profile) {
+        if (!BallState.scrollMode) return "Modo mouse: palanca mueve el puntero";
+        switch (profile) {
+            case MUSIC: return "Modo Música: izq/der canción, arriba/abajo volumen, clic pausa";
+            case VIDEO: return "Modo Video: izq/der adelantar/atrasar, arriba/abajo volumen";
+            case REELS: return "Modo Videos cortos: arriba/abajo cambia video, doble clic Like";
+            case GALLERY: return "Modo Galería: izq/der foto, arriba/abajo zoom";
+            case READING: return "Modo Lectura: izq/der página, arriba/abajo scroll";
+            case CAMERA: return "Modo Cámara: arriba/abajo zoom, doble toque rojo toma foto";
+            case MAPS: return "Modo Mapas: arriba/abajo zoom, izq/der mover";
+            case LAUNCHER: return "Modo Inicio 2D: izq/der páginas, arriba cajón, abajo notif.";
+            default: return "Modo Scroll 2D: arriba/abajo e izq/der";
+        }
+    }
+
+    private void handleJoyShortClick(long now, AppProfile profile) {
+        if (BallState.scrollMode && (profile == AppProfile.MUSIC || profile == AppProfile.VIDEO)) {
+            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            pulseCursor();
+            return;
+        }
+        if (now - lastJoyClickMs <= DOUBLE_TAP_MS && pendingJoyTap != null) {
+            cancelPendingJoyTap();
+            lastJoyClickMs = 0L;
+            // Doble clic: en TikTok/Reels = Like (doble toque al centro); en resto = doble clic en puntero.
+            if (BallState.scrollMode && profile == AppProfile.REELS) {
+                DisplayMetrics dm = getResources().getDisplayMetrics();
+                doubleTapAt(dm.widthPixels / 2f, dm.heightPixels / 2f);
+            } else {
+                doubleTapAt(BallState.cursorX, BallState.cursorY);
+            }
+        } else {
+            lastJoyClickMs = now;
+            pendingJoyTap = () -> {
+                pendingJoyTap = null;
+                if (BallState.scrollMode && profile == AppProfile.REELS) {
+                    DisplayMetrics dm = getResources().getDisplayMetrics();
+                    tapAt(dm.widthPixels / 2f, dm.heightPixels / 2f);
+                } else {
+                    tapAtCursor();
+                }
+            };
+            handler.postDelayed(pendingJoyTap, DOUBLE_TAP_MS);
+        }
+    }
+
+    /**
+     * Scroll 2D con bloqueo de eje dominante (dead-zone angular) para no
+     * mezclar desplazamiento lateral con vertical.
+     */
+    private void handleScrollOrProfileAxis(long now, AppProfile profile, float x, float y, float scaled) {
+        boolean horizontal = Math.abs(x) > Math.abs(y) * 1.15f;
+        boolean vertical = Math.abs(y) > Math.abs(x) * 1.15f;
+        if (!horizontal && !vertical) return;
+        float axisVal = horizontal ? x : y;
+        if (Math.abs(axisVal) < 0.35f) return;
+
+        switch (profile) {
+            case MUSIC:
+                if (horizontal && now - lastActionMs >= 450) {
+                    sendMediaKey(x > 0 ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                    lastActionMs = now;
+                } else if (vertical && now - lastActionMs >= 160) {
+                    adjustVolume(y > 0);
+                    lastActionMs = now;
+                }
+                return;
+            case VIDEO:
+                if (horizontal && now - lastActionMs >= 420) {
+                    sendMediaKey(x > 0 ? KeyEvent.KEYCODE_MEDIA_FAST_FORWARD : KeyEvent.KEYCODE_MEDIA_REWIND);
+                    lastActionMs = now;
+                } else if (vertical && now - lastActionMs >= 160) {
+                    adjustVolume(y > 0);
+                    lastActionMs = now;
+                }
+                return;
+            case CAMERA:
+                if (vertical && now - lastScrollMs >= 260) {
+                    pinchZoomAtCenter(y > 0);
+                    lastScrollMs = now;
+                } else if (horizontal && now - lastActionMs >= 600) {
+                    // Nota honesta: CameraManager.setTorchMode se bloquea con la cámara abierta
+                    // y canRetrieveWindowContent=false protege la privacidad del usuario.
+                    toast("Flash: usa el botón Flash en pantalla (Android bloquea el flash externo en Cámara)");
+                    lastActionMs = now;
+                }
+                return;
+            case GALLERY:
+            case MAPS:
+                if (vertical && now - lastScrollMs >= 260) {
+                    pinchZoomAtCursor(y > 0);
+                    lastScrollMs = now;
+                } else if (horizontal && now - lastScrollMs >= 320) {
+                    swipeHorizontal(x > 0 ? -1f : 1f, scaled);
+                    lastScrollMs = now;
+                }
+                return;
+            case LAUNCHER:
+                if (now - lastScrollMs >= 340) {
+                    if (horizontal) {
+                        swipeHorizontal(x > 0 ? -1f : 1f, scaled);
+                    } else if (y > 0) {
+                        // Arriba = cajón de apps (dedo sube)
+                        scrollVertical(-1f, 0.85f);
+                    } else {
+                        // Abajo = panel de notificaciones
+                        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+                    }
+                    lastScrollMs = now;
+                }
+                return;
+            case REELS:
+                if (now - lastScrollMs >= 360) {
+                    if (vertical) {
+                        // Arriba = siguiente video (dedo sube)
+                        scrollVertical(y > 0 ? -1f : 1f, 0.8f);
+                    } else {
+                        swipeHorizontal(x > 0 ? -1f : 1f, 0.75f);
+                    }
+                    lastScrollMs = now;
+                }
+                return;
+            case READING:
+            case BASE:
+            default:
+                if (now - lastScrollMs >= 300) {
+                    if (horizontal) {
+                        // Palanca derecha = ir a la derecha (dedo desliza hacia la izquierda).
+                        swipeHorizontal(x > 0 ? -1f : 1f, scaled);
+                    } else {
+                        // Palanca arriba = subir en la página (dedo baja), como la rueda.
+                        scrollVertical(y > 0 ? 1f : -1f, scaled);
+                    }
+                    lastScrollMs = now;
+                }
+        }
+    }
+
+    private void sendMediaKey(int keyCode) {
+        if (audio == null) return;
+        long t = SystemClock.uptimeMillis();
+        audio.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0));
+        audio.dispatchMediaKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
+    private void adjustVolume(boolean up) {
+        if (audio == null) return;
+        audio.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI);
+    }
+
+    private void triggerCameraShutter() {
+        // Sin INJECT_EVENTS no se puede emitir KEYCODE_VOLUME_UP a otra app;
+        // tocamos la zona estándar del obturador (inferior central).
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.86f);
     }
 
     private void cancelPendingBack() {
@@ -177,6 +426,26 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
     }
 
+    private void cancelPendingJoyTap() {
+        if (pendingJoyTap != null) {
+            handler.removeCallbacks(pendingJoyTap);
+            pendingJoyTap = null;
+        }
+    }
+
+    private void forceRedrawCursor() {
+        if (cursorView != null) {
+            cursorView.invalidate();
+            cursorView.postInvalidateDelayed(50);
+            cursorView.postInvalidateDelayed(150);
+        }
+    }
+
+    private void pulseCursor() {
+        BallState.clickPulseMs = System.currentTimeMillis();
+        if (cursorView != null) cursorView.invalidate();
+    }
+
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
@@ -184,13 +453,13 @@ public class MouseAccessibilityService extends AccessibilityService {
     // ---------- Overlay ----------
     private void ensureOverlay() {
         if (overlayShown || wm == null) return;
-        if (!Settings.canDrawOverlays(this)) return; // falta permiso «mostrar sobre otras apps»
+        if (!Settings.canDrawOverlays(this)) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
         if (BallState.cursorX < 0) {
             BallState.cursorX = dm.widthPixels / 2f;
             BallState.cursorY = dm.heightPixels / 2f;
         }
-        int size = Math.round(64 * dm.density); // ventana del puntero; la bola mide ~34dp
+        int size = Math.round(64 * dm.density);
         cursorParams = new WindowManager.LayoutParams(
                 size, size,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -238,18 +507,83 @@ public class MouseAccessibilityService extends AccessibilityService {
 
     // ---------- Gestos ----------
     private void tapAtCursor() {
-        BallState.clickPulseMs = System.currentTimeMillis();
-        if (cursorView != null) cursorView.invalidate();
+        pulseCursor();
+        tapAt(BallState.cursorX, BallState.cursorY);
+    }
+
+    private void tapAt(float x, float y) {
         Path p = new Path();
-        p.moveTo(BallState.cursorX, BallState.cursorY);
+        p.moveTo(x, y);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 60))
                 .build();
         dispatchGesture(g, null, null);
     }
 
+    private void doubleTapAt(float x, float y) {
+        pulseCursor();
+        Path p1 = new Path();
+        p1.moveTo(x, y);
+        Path p2 = new Path();
+        p2.moveTo(x, y);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p1, 0, 50))
+                .addStroke(new GestureDescription.StrokeDescription(p2, 110, 50))
+                .build();
+        dispatchGesture(g, null, null);
+    }
+
+    private void longPressAtCursor() {
+        pulseCursor();
+        Path p = new Path();
+        p.moveTo(BallState.cursorX, BallState.cursorY);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 650))
+                .build();
+        dispatchGesture(g, null, null);
+    }
+
+    private void startDrag(float x, float y) {
+        pulseCursor();
+        Path p = new Path();
+        p.moveTo(x, y);
+        activeDragStroke = new GestureDescription.StrokeDescription(p, 0, 60, true);
+        lastDragX = x;
+        lastDragY = y;
+        lastDragStepMs = System.currentTimeMillis();
+        dispatchGesture(new GestureDescription.Builder().addStroke(activeDragStroke).build(), null, null);
+    }
+
+    private void continueDrag(float x, float y) {
+        if (activeDragStroke == null) return;
+        Path p = new Path();
+        p.moveTo(lastDragX, lastDragY);
+        p.lineTo(x, y);
+        try {
+            activeDragStroke = activeDragStroke.continueStroke(p, 0, 55, true);
+            lastDragX = x;
+            lastDragY = y;
+            dispatchGesture(new GestureDescription.Builder().addStroke(activeDragStroke).build(), null, null);
+        } catch (RuntimeException e) {
+            activeDragStroke = null;
+            joyDragging = false;
+        }
+    }
+
+    private void endDragIfActive() {
+        if (activeDragStroke == null) return;
+        Path p = new Path();
+        p.moveTo(lastDragX, lastDragY);
+        p.lineTo(BallState.cursorX, BallState.cursorY);
+        try {
+            GestureDescription.StrokeDescription fin = activeDragStroke.continueStroke(p, 0, 40, false);
+            dispatchGesture(new GestureDescription.Builder().addStroke(fin).build(), null, null);
+        } catch (RuntimeException ignored) {}
+        activeDragStroke = null;
+    }
+
     /** dirY: +1 dedo baja (sube la página), -1 dedo sube (baja la página). */
-    private void scrollAtCursor(float dirY, float strength) {
+    private void scrollVertical(float dirY, float strength) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float dist = dm.heightPixels * (0.18f + 0.30f * strength);
         float cx = BallState.cursorX;
@@ -263,18 +597,50 @@ public class MouseAccessibilityService extends AccessibilityService {
         dispatchGesture(g, null, null);
     }
 
-    /**
-     * Puntero v2.2 nivel videojuego: render CGI (diseño original)
-     * embebido a alta resolución y escalado por densidad con filtrado
-     * suave; a 34dp nunca pixela. Encima, Canvas dibuja lo dinámico: el
-     * anillo de color en el CENTRO, alrededor del botón (aprobado por
-     * el usuario el 2026-12-24): batería verde/amarillo/rojo proporcional al
-     * %, o azul con flechitas en modo scroll. El botón es pieza aparte
-     * con color propio (blanco normal, ámbar al clic en el render
-     * cgiClick), independiente del anillo. Si el render no estuviera,
-     * BallArt dibuja la esfera vectorial de respaldo y el mismo anillo.
-     * La punta de clic es el centro exacto de la bola.
-     */
+    /** dirX: -1 dedo va a la izquierda (avanza a la derecha), +1 dedo va a la derecha. */
+    private void swipeHorizontal(float dirX, float strength) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float dist = dm.widthPixels * (0.28f + 0.32f * strength);
+        float cy = BallState.cursorY;
+        float cx = clamp(BallState.cursorX, dist * 0.6f, dm.widthPixels - dist * 0.6f);
+        Path p = new Path();
+        p.moveTo(cx, cy);
+        p.lineTo(cx + dirX * dist, cy);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 220))
+                .build();
+        dispatchGesture(g, null, null);
+    }
+
+    private void pinchZoomAtCenter(boolean zoomIn) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        pinchZoomAt(dm.widthPixels / 2f, dm.heightPixels / 2f, zoomIn);
+    }
+
+    private void pinchZoomAtCursor(boolean zoomIn) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float cx = clamp(BallState.cursorX, 180f, dm.widthPixels - 180f);
+        float cy = clamp(BallState.cursorY, 180f, dm.heightPixels - 180f);
+        pinchZoomAt(cx, cy, zoomIn);
+    }
+
+    private void pinchZoomAt(float cx, float cy, boolean zoomIn) {
+        float near = 70f, far = 240f;
+        float s0 = zoomIn ? near : far;
+        float s1 = zoomIn ? far : near;
+        Path p1 = new Path();
+        p1.moveTo(cx - s0, cy);
+        p1.lineTo(cx - s1, cy);
+        Path p2 = new Path();
+        p2.moveTo(cx + s0, cy);
+        p2.lineTo(cx + s1, cy);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p1, 0, 240))
+                .addStroke(new GestureDescription.StrokeDescription(p2, 0, 240))
+                .build();
+        dispatchGesture(g, null, null);
+    }
+
     static class CursorView extends View {
         private final float density;
         private Bitmap cgiNormal;
@@ -283,6 +649,7 @@ public class MouseAccessibilityService extends AccessibilityService {
                 | Paint.FILTER_BITMAP_FLAG);
         private int lastBatteryShown = Integer.MIN_VALUE;
         private boolean lastScrollShown = false;
+        private AppProfile lastProfileShown = AppProfile.BASE;
         private long lastForcedRedrawMs = 0L;
 
         CursorView(Context c) {
@@ -301,18 +668,11 @@ public class MouseAccessibilityService extends AccessibilityService {
 
         private float dp(float v) { return v * density; }
 
-        /**
-         * La accesibilidad llama esto en cada tick (20 ms): si el estado
-         * (scroll/batería) difiere de lo último DIBUJADO, pedir redibujo.
-         * lastScrollShown/lastBatteryShown solo se actualizan en onDraw,
-         * así que si un frame se pierde se reintenta en el siguiente tick
-         * hasta que el anillo aparezca/desaparezca de verdad. Además, un
-         * redibujo forzado cada 500 ms garantiza sincronía pase lo que pase.
-         */
         void refreshIfChanged() {
             long now = System.currentTimeMillis();
             if (BallState.batteryPercent != lastBatteryShown
                     || BallState.scrollMode != lastScrollShown
+                    || BallState.activeProfile != lastProfileShown
                     || now - lastForcedRedrawMs >= 500) {
                 lastForcedRedrawMs = now;
                 invalidate();
@@ -322,9 +682,10 @@ public class MouseAccessibilityService extends AccessibilityService {
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            float r = dp(17f); // bola de ~34dp de diámetro
+            float r = dp(17f);
             lastBatteryShown = BallState.batteryPercent;
             lastScrollShown = BallState.scrollMode;
+            lastProfileShown = BallState.activeProfile;
 
             long sinceClick = System.currentTimeMillis() - BallState.clickPulseMs;
             float pulse = sinceClick < 300 ? 1f - sinceClick / 300f : 0f;
@@ -333,8 +694,6 @@ public class MouseAccessibilityService extends AccessibilityService {
             Bitmap bmp = (pulse > 0.35f && cgiClick != null) ? cgiClick : cgiNormal;
             float ringScale;
             if (bmp != null) {
-                // El render trae la bola al ~68% del lienzo (con sombra);
-                // se escala para que la bola mida 34dp y el centro coincida.
                 ringScale = 1f + 0.05f * pulse;
                 float side = (2f * r) / 0.68f * ringScale;
                 RectF dst = new RectF(cx - side / 2f, cy - side / 2f,
@@ -342,12 +701,11 @@ public class MouseAccessibilityService extends AccessibilityService {
                 canvas.drawBitmap(bmp, null, dst, bmpPaint);
             } else {
                 BallArt.drawBall(canvas, cx, cy, r, pulse);
-                ringScale = 1f + 0.18f * pulse; // el botón vectorial pulsa así
+                ringScale = 1f + 0.18f * pulse;
             }
-            // Anillo central SOBRE la bola, alrededor del botón: el botón
-            // conserva su color (ámbar al clic) y el anillo lleva el estado.
             BallArt.drawCenterRing(canvas, cx, cy, r,
-                    BallState.batteryPercent, BallState.scrollMode, ringScale);
+                    BallState.batteryPercent, BallState.scrollMode, ringScale,
+                    BallState.activeProfile);
         }
     }
 }

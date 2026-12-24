@@ -133,6 +133,19 @@ public class MainActivity extends Activity implements BallEngine.Listener {
             if (!syncingSwitch) setMouseEnabled(checked);
         });
         act.addView(mouseSwitch);
+        Switch profilesSwitch = new Switch(this);
+        profilesSwitch.setText("Perfiles automáticos por app");
+        profilesSwitch.setTextSize(17);
+        profilesSwitch.setTextColor(INK);
+        profilesSwitch.setPadding(0, dp(8), 0, dp(8));
+        boolean savedProfiles = MouseAccessibilityService.autoProfilesPref(this);
+        BallState.autoProfilesEnabled = savedProfiles;
+        profilesSwitch.setChecked(savedProfiles);
+        profilesSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            MouseAccessibilityService.setAutoProfilesPref(this, checked);
+            refreshMouseStatus();
+        });
+        act.addView(profilesSwitch);
         act.addView(text("Al activarlo queda una notificación discreta: desde ahí puedes "
                 + "desactivar el mouse o abrir la app. Puedes cerrar esta pantalla; "
                 + "el mouse sigue funcionando en cualquier app.", 14, false, MUTED));
@@ -144,17 +157,13 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         guide.addView(guideLine("Mover el puntero",
                 "Mueve la palanca. Suave cerca del centro para precisión, al fondo para ir rápido. "
                 + "El centro de la bola es la punta exacta del clic."));
-        guide.addView(guideLine("Clic",
-                "Presiona la palanca (se hunde como botón). El botón central de la bola se ilumina."));
-        guide.addView(guideLine("Atrás",
-                "Un toque del botón rojo de arriba."));
-        guide.addView(guideLine("Inicio",
-                "Mantén el botón rojo presionado 1 segundo."));
-        guide.addView(guideLine("Modo scroll",
-                "Doble toque rápido del botón rojo: el anillo del centro de la bola se "
-                + "pone azul con flechitas y la palanca "
-                + "arriba/abajo desplaza la página donde está el puntero. "
-                + "Otro doble toque vuelve al modo mouse."));
+        guide.addView(guideLine("Clic, doble clic, largo y arrastrar",
+                "Presionar palanca = clic. Doble presión rápida = doble clic (en TikTok/Reels = Like). "
+                + "Mantener palanca = clic largo. Mantener y mover = arrastrar."));
+        guide.addView(guideLine("Modo scroll 2D y perfiles",
+                "Doble toque rápido del botón rojo: el anillo central se pone azul (o violeta en Música) "
+                + "con 4 flechas. Arriba/abajo e izquierda/derecha desplazan (o cambian canciones/volumen en Música/NouTube, "
+                + "y zoom pinch en Galería/Mapas). En Cámara: doble toque rojo dispara foto y arriba/abajo hace zoom."));
         guide.addView(guideLine("Encender / apagar el mouse",
                 "Interruptor «3. ACTIVAR MOUSE» de esta pantalla, o «Desactivar mouse» "
                 + "en la notificación. Apagado, la bola no mueve nada."));
@@ -212,7 +221,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         root.addView(diag);
 
         setContentView(scroll);
-        engine.log("Pantalla abierta (v2.2 mouse). Android " + Build.VERSION.RELEASE
+        engine.log("Pantalla abierta (v2.3 mouse + Scroll 2D + perfiles). Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         engine.addListener(this);
         refreshMouseStatus();
@@ -359,7 +368,9 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         mouseStatusView.setText("Accesibilidad: " + (a11y ? "ACTIVADA ✓" : "falta activar")
                 + "\nMostrar sobre otras apps: " + (overlay ? "PERMITIDO ✓" : "falta permitir")
                 + "\nMouse: " + (BallState.mouseEnabled ? "ENCENDIDO (funciona sin abrir la app)" : "apagado")
-                + (BallState.scrollMode ? " (modo scroll)" : ""));
+                + (BallState.scrollMode ? " (modo scroll/control)" : "")
+                + "\nPerfil activo: " + BallState.activeProfile.label
+                + (BallState.autoProfilesEnabled ? " (auto)" : " (manual)"));
     }
 
     private boolean isAccessibilityEnabled() {

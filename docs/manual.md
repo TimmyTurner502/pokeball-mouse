@@ -12,17 +12,22 @@
 4. En la app: activa el permiso de mostrar sobre otras apps y el servicio de accesibilidad «Poké Ball Mouse». Si aparece en gris («configuración restringida»): Ajustes → Aplicaciones → Poké Ball Mouse → menú → Permitir configuración restringida.
 5. Toca «Activar mouse». Desde ahí funciona aunque cierres la app: presiona el botón rojo y se reconecta sola.
 
-## Controles
+## Controles (v2.3)
 | Acción | Qué hace |
 |---|---|
 | Palanca | Mueve el puntero |
-| Presionar palanca | Clic |
+| Presionar palanca (toque) | Clic |
+| Presionar palanca (doble) | Doble clic (en TikTok/Reels = Like) |
+| Presionar palanca (mantener) | Clic largo · mantener y mover = arrastrar |
 | Botón rojo corto | Atrás |
 | Botón rojo mantenido 1 s | Inicio |
-| Doble toque botón rojo | Entra/sale del modo scroll (anillo azul) |
-| En scroll, palanca | Desplaza la pantalla |
+| Doble toque botón rojo | Entra/sale del **modo Scroll 2D / perfil** (en **Cámara** = toma foto) |
+| En Scroll 2D, palanca | Arriba/abajo e izquierda/derecha (con bloqueo de eje) |
+| En Música / NouTube | Izq/der = canción ant/sig, arriba/abajo = volumen, clic = play/pausa |
+| En Galería / Mapas | Izq/der = foto/mover, arriba/abajo = zoom pinch |
+| En Cámara | Doble toque rojo = foto, arriba/abajo = zoom pinch |
 
-El anillo alrededor del botón central indica batería (verde/amarillo/rojo) o scroll (azul). El botón se pone ámbar al hacer clic.
+El anillo central es más grueso y con halo oscuro para verse claro a `34dp`: verde/amarillo/rojo = batería, azul con 4 flechas = Scroll 2D, violeta = Música, cian = Cámara. El botón se pone ámbar al hacer clic.
 
 ## Límites honestos
 - No funciona en pantalla de bloqueo ni para PIN/contraseñas.

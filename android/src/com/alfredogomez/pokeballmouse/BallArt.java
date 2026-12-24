@@ -32,9 +32,9 @@ public final class BallArt {
     private BallArt() {}
 
     public static int batteryColor(int pct) {
-        if (pct > 50) return Color.rgb(46, 204, 113);
-        if (pct >= 20) return Color.rgb(245, 176, 65);
-        return Color.rgb(231, 76, 60);
+        if (pct > 50) return Color.rgb(0, 230, 118);   // verde más vivo para 34dp
+        if (pct >= 20) return Color.rgb(255, 196, 0);  // ámbar más saturado para 34dp
+        return Color.rgb(255, 59, 48);                 // rojo brillante para 34dp
     }
 
     private static RadialGradient radial(float cx, float cy, float r,
@@ -178,38 +178,69 @@ public final class BallArt {
      */
     public static void drawCenterRing(Canvas canvas, float cx, float cy, float r,
                                       int batteryPct, boolean scroll, float scale) {
-        float ar = r * 0.291f * scale;
-        float w = Math.max(2f, r * 0.0765f * scale);
+        drawCenterRing(canvas, cx, cy, r, batteryPct, scroll, scale, AppProfile.BASE);
+    }
+
+    /**
+     * Versión v2.3 del anillo central: más grueso y saturado con un halo
+     * oscuro fino para que se distinga con claridad a 34dp sin deformar la
+     * esfera, y flechitas 2D (arriba/abajo/izq/der) en modo scroll.
+     */
+    public static void drawCenterRing(Canvas canvas, float cx, float cy, float r,
+                                      int batteryPct, boolean scroll, float scale,
+                                      AppProfile profile) {
+        float ar = r * 0.305f * scale;
+        float w = Math.max(2.6f, r * 0.115f * scale);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         RectF box = new RectF(cx - ar, cy - ar, cx + ar, cy + ar);
+
+        // Respaldo oscuro sutil para máximo contraste en 34dp.
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(w + Math.max(1.2f, r * 0.045f * scale));
+        p.setColor(Color.argb(175, 10, 14, 18));
+
         if (scroll) {
-            int blue = Color.rgb(30, 110, 220);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(w);
-            p.setColor(blue);
+            int ringColor = (profile == AppProfile.MUSIC)
+                    ? Color.rgb(190, 92, 255)   // violeta vivo: música
+                    : (profile == AppProfile.CAMERA)
+                    ? Color.rgb(0, 229, 255)    // cian vivo: cámara
+                    : Color.rgb(41, 150, 255);  // azul vivo: scroll 2D
             canvas.drawArc(box, 0f, 360f, false, p);
-            p.setStyle(Paint.Style.FILL);
-            float ah = r * 0.088f * scale;
-            Path up = new Path();
-            up.moveTo(cx, cy - ar - ah * 1.5f);
-            up.lineTo(cx - ah * 0.75f, cy - ar - ah * 0.1f);
-            up.lineTo(cx + ah * 0.75f, cy - ar - ah * 0.1f);
-            up.close();
-            canvas.drawPath(up, p);
-            Path down = new Path();
-            down.moveTo(cx, cy + ar + ah * 1.5f);
-            down.lineTo(cx - ah * 0.75f, cy + ar + ah * 0.1f);
-            down.lineTo(cx + ah * 0.75f, cy + ar + ah * 0.1f);
-            down.close();
-            canvas.drawPath(down, p);
-        } else if (batteryPct >= 0) {
-            p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(w);
-            p.setColor(Color.argb(90, 150, 160, 170));
+            p.setColor(ringColor);
+            canvas.drawArc(box, 0f, 360f, false, p);
+
+            p.setStyle(Paint.Style.FILL);
+            float ah = r * 0.105f * scale;
+            // Arriba
+            drawArrow(canvas, p, cx, cy - ar - ah * 1.45f, 0f, ah);
+            // Abajo
+            drawArrow(canvas, p, cx, cy + ar + ah * 1.45f, 180f, ah);
+            // Izquierda / derecha (scroll lateral 2D)
+            drawArrow(canvas, p, cx - ar - ah * 1.45f, cy, -90f, ah);
+            drawArrow(canvas, p, cx + ar + ah * 1.45f, cy, 90f, ah);
+        } else if (batteryPct >= 0) {
+            canvas.drawArc(box, 0f, 360f, false, p);
+            p.setStrokeWidth(w);
+            p.setColor(Color.argb(110, 180, 195, 210));
             canvas.drawArc(box, 0f, 360f, false, p);
             p.setColor(batteryColor(batteryPct));
             canvas.drawArc(box, -90f,
                     360f * Math.min(100, batteryPct) / 100f, false, p);
         }
+    }
+
+    private static void drawArrow(Canvas canvas, Paint p, float tipX, float tipY,
+                                  float deg, float ah) {
+        canvas.save();
+        canvas.rotate(deg, tipX, tipY);
+        Path tri = new Path();
+        tri.moveTo(tipX, tipY);
+        tri.lineTo(tipX - ah * 0.72f, tipY + ah * 1.15f);
+        tri.lineTo(tipX + ah * 0.72f, tipY + ah * 1.15f);
+        tri.close();
+        canvas.drawPath(tri, p);
+        canvas.restore();
     }
 }
