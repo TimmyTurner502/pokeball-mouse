@@ -246,7 +246,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         root.addView(diag);
 
         setContentView(scroll);
-        engine.log("Pantalla abierta (v2.5.0). Android " + Build.VERSION.RELEASE
+        engine.log("Pantalla abierta (v2.6.0). Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         engine.addListener(this);
         refreshMouseStatus();
@@ -260,6 +260,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
 
     @Override protected void onResume() {
         super.onResume();
+        engine.addListener(this);
         // Reflejar cambios hechos desde la notificación.
         boolean pref = MouseService.mouseEnabledPref(this);
         BallState.mouseEnabled = pref;
@@ -270,6 +271,12 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         }
         refreshMouseStatus();
         if (pref) engine.allowReconnect(); else engine.maybeAutoConnect();
+    }
+
+    @Override protected void onPause() {
+        // v2.6.0: no actualizar TextViews ni StickView cuando la app está oculta.
+        engine.removeListener(this);
+        super.onPause();
     }
 
     @Override protected void onDestroy() {

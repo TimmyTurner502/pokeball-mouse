@@ -65,8 +65,9 @@ public final class BallEngine {
     // Servicio estándar BLE Battery (la v1.1 ya leyó 47% en la prueba real).
     private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATTERY_CHAR = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
-    private static final long BATTERY_POLL_MS = 15000L; // keep-alive GATT de solo lectura (< 30 s)
-    private static final long FAST_RECONNECT_DELAY_MS = 300L;
+    private static final long BATTERY_POLL_MS = 120000L; // solo refresco suave; no fuerza mantener viva la bola
+    private static final long FAST_RECONNECT_DELAY_MS = 250L;
+    private static final long RECENT_USE_WINDOW_MS = 5000L;
     private static final long STALE_WATCHDOG_CHECK_MS = 5000L;
     private static final long STALE_INPUT_TIMEOUT_MS = 25000L;
     // Rangos de ejes observados por la comunidad (ver PROTOCOLO.md).
@@ -140,7 +141,9 @@ public final class BallEngine {
     // cuando la bola no recibe ninguna lectura GATT) y mantiene la batería al día.
     private final Runnable batteryPoll = new Runnable() {
         @Override public void run() {
-            if (phase == PHASE_CONNECTED && gatt != null && batteryChar != null) {
+            boolean recentlyUsed = BallState.lastPacketMs > 0
+                    && System.currentTimeMillis() - BallState.lastPacketMs < RECENT_USE_WINDOW_MS;
+            if (phase == PHASE_CONNECTED && gatt != null && batteryChar != null && recentlyUsed) {
                 enqueueRead(gatt, batteryChar);
             }
             if (phase == PHASE_CONNECTED) ui.postDelayed(this, BATTERY_POLL_MS);
@@ -521,8 +524,11 @@ public final class BallEngine {
                     fallbackAfterDirect(searchGen, "status " + status);
                 } else {
                     phase = PHASE_IDLE;
-                    setStatus("desconectada");
+                    setStatus("en reposo — toca la palanca o botón rojo para despertar");
                     if (wasConnected && !userDisconnected) {
+                        // v2.6.0: dejar que la bola duerma si estaba en reposo; si se
+                        // estaba usando hace <5 s, reconectar rápido; en ambos casos
+                        // autoConnect=true es pasivo (cero polling, cero batería quemada).
                         ui.postDelayed(BallEngine.this::maybeAutoConnect, FAST_RECONNECT_DELAY_MS);
                     }
                 }

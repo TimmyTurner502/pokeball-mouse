@@ -45,7 +45,8 @@ import android.widget.Toast;
 public class MouseAccessibilityService extends AccessibilityService {
 
     private static final float DEADZONE = 0.14f;
-    private static final long TICK_MS = 16; // ~60 Hz estable, cero saturación CPU
+    private static final long TICK_MS = 16;
+    private static final long IDLE_POLL_MS = 40; // ~25 Hz liviano en reposo (0% CPU)
     private static final long DOUBLE_TAP_MS = 400;
     private static final long LONG_PRESS_MS = 1000;
     private static final long STICK_HOLD_MS = 420;
@@ -91,10 +92,30 @@ public class MouseAccessibilityService extends AccessibilityService {
         @Override public void doFrame(long frameTimeNanos) {
             if (!choreographerActive) return;
             long dtMs = lastFrameNanos == 0L ? TICK_MS
-                    : Math.max(1L, Math.min(100L, (frameTimeNanos - lastFrameNanos) / 1_000_000L));
+                    : Math.max(1L, Math.min(50L, (frameTimeNanos - lastFrameNanos) / 1_000_000L));
             lastFrameNanos = frameTimeNanos;
-            poll(dtMs);
-            if (choreographerActive) Choreographer.getInstance().postFrameCallback(this);
+            boolean busy = poll(dtMs);
+            if (busy && choreographerActive) {
+                Choreographer.getInstance().postFrameCallback(this);
+            } else {
+                choreographerActive = false;
+                lastFrameNanos = 0L;
+                handler.postDelayed(idleWake, IDLE_POLL_MS);
+            }
+        }
+    };
+
+    private final Runnable idleWake = new Runnable() {
+        @Override public void run() {
+            if (!BallState.accessibilityReady) return;
+            boolean busy = poll(IDLE_POLL_MS);
+            if (busy) {
+                choreographerActive = true;
+                lastFrameNanos = 0L;
+                Choreographer.getInstance().postFrameCallback(frameCallback);
+            } else {
+                handler.postDelayed(this, IDLE_POLL_MS);
+            }
         }
     };
 
@@ -116,9 +137,7 @@ public class MouseAccessibilityService extends AccessibilityService {
         BallState.autoProfilesEnabled = autoProfilesPref(this);
         wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        choreographerActive = true;
-        lastFrameNanos = 0L;
-        Choreographer.getInstance().postFrameCallback(frameCallback);
+        handler.post(idleWake);
         if (BallState.mouseEnabled) MouseService.start(this);
     }
 
@@ -146,6 +165,7 @@ public class MouseAccessibilityService extends AccessibilityService {
         BallState.accessibilityReady = false;
         choreographerActive = false;
         Choreographer.getInstance().removeFrameCallback(frameCallback);
+        handler.removeCallbacks(idleWake);
         endDragIfActive();
         hideOverlay();
         return super.onUnbind(intent);
@@ -156,7 +176,7 @@ public class MouseAccessibilityService extends AccessibilityService {
                 && System.currentTimeMillis() - BallState.lastPacketMs < 2000;
     }
 
-    private void poll(long dt) {
+    private boolean poll(long dt) {
         long now = System.currentTimeMillis();
         lastTickMs = now;
 
@@ -165,7 +185,7 @@ public class MouseAccessibilityService extends AccessibilityService {
             hideOverlay();
             prevJoyPressed = BallState.joyPressed;
             prevTopPressed = BallState.topPressed;
-            return;
+            return false;
         }
         ensureOverlay();
         if (cursorView != null) cursorView.refreshIfChanged();
@@ -173,7 +193,7 @@ public class MouseAccessibilityService extends AccessibilityService {
             endDragIfActive();
             prevJoyPressed = BallState.joyPressed;
             prevTopPressed = BallState.topPressed;
-            return;
+            return false;
         }
 
         AppProfile profile = BallState.autoProfilesEnabled ? BallState.activeProfile : AppProfile.BASE;
@@ -213,12 +233,12 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
         prevTopPressed = BallState.topPressed;
 
-        // --- Leer palanca con suavizado EMA (evita saltos/lag) ---
+        // --- Leer palanca: respuesta directa con mínimo suavizado (cero sensación pegajosa) ---
         long ageMs = now - BallState.lastPacketMs;
-        float rawX = ageMs > 120 ? 0f : BallState.joyX;
-        float rawY = ageMs > 120 ? 0f : BallState.joyY;
-        smoothX = smoothX * 0.35f + rawX * 0.65f;
-        smoothY = smoothY * 0.35f + rawY * 0.65f;
+        float rawX = ageMs > 150 ? 0f : BallState.joyX;
+        float rawY = ageMs > 150 ? 0f : BallState.joyY;
+        smoothX = smoothX * 0.15f + rawX * 0.85f;
+        smoothY = smoothY * 0.15f + rawY * 0.85f;
         float x = smoothX, y = smoothY;
         float mag = (float) Math.hypot(x, y);
         float scaled = mag > DEADZONE ? Math.min(1f, (mag - DEADZONE) / (1f - DEADZONE)) : 0f;
@@ -234,7 +254,6 @@ public class MouseAccessibilityService extends AccessibilityService {
             joyLongFired = false;
         }
         if (BallState.joyPressed && !BallState.scrollMode) {
-            // Si mantiene presionado y mueve -> arrastrar continuo (drag).
             float moved = (float) Math.hypot(BallState.cursorX - joyDownX, BallState.cursorY - joyDownY);
             if (!joyDragging && (moved >= DRAG_MOVE_THRESHOLD_PX || now - joyDownMs >= STICK_HOLD_MS)) {
                 if (moved >= DRAG_MOVE_THRESHOLD_PX) {
@@ -258,20 +277,25 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
         prevJoyPressed = BallState.joyPressed;
 
-        if (mag <= DEADZONE) return;
+        boolean animatingClick = (now - BallState.clickPulseMs) < 320;
+        if (mag <= DEADZONE) {
+            return BallState.topPressed || BallState.joyPressed || animatingClick;
+        }
 
         if (BallState.scrollMode) {
             handleScrollOrProfileAxis(now, profile, x, y, scaled);
         } else {
             DisplayMetrics dm = getResources().getDisplayMetrics();
-            float maxSpeedPxPerSec = 950f * dm.density;
-            float speed = maxSpeedPxPerSec * scaled * scaled;
+            float maxSpeedPxPerSec = 1050f * dm.density;
+            // Curva ágil (0.45 lineal + 0.55 cuadrática): preciso al inicio sin sentirse lento.
+            float speed = maxSpeedPxPerSec * (0.45f * scaled + 0.55f * scaled * scaled);
             moveCursor(ux * speed * dt / 1000f, -uy * speed * dt / 1000f);
             if (joyDragging && now - lastDragStepMs >= 55) {
                 continueDrag(BallState.cursorX, BallState.cursorY);
                 lastDragStepMs = now;
             }
         }
+        return true;
     }
 
     private String scrollModeHint(AppProfile profile) {
