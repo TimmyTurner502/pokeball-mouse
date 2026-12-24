@@ -106,6 +106,8 @@ public final class BallEngine {
     private boolean opRunning = false;
     private BluetoothGattCharacteristic batteryChar = null;
     private boolean batteryNotify = false;
+    private boolean firstDiscoveryDone = false;
+    private long lastUiNotifyMs = 0L;
 
     private long lastInputPacketMs = 0L;
 
@@ -564,7 +566,13 @@ public final class BallEngine {
             ui.post(() -> { for (Listener l : snapshot()) l.onServices(listing); });
             log("Suscribiendo " + toSubscribe.size() + " características NOTIFY/INDICATE…");
             for (BluetoothGattCharacteristic ch : toSubscribe) enqueueSubscribe(g, ch);
-            for (BluetoothGattCharacteristic ch : toRead) enqueueRead(g, ch);
+            // v2.4.0: En reconexiones NO releer características estáticas (ahorra ~1-2 s de lag).
+            if (!firstDiscoveryDone) {
+                for (BluetoothGattCharacteristic ch : toRead) enqueueRead(g, ch);
+                firstDiscoveryDone = true;
+            } else if (batteryChar != null) {
+                enqueueRead(g, batteryChar);
+            }
             enqueue(() -> {
                 try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); }
                 catch (SecurityException ignored) {}
@@ -685,7 +693,7 @@ public final class BallEngine {
         });
     }
 
-    // ---------- Datos de entrada ----------
+    // ---------- Datos de entrada (hot path: cero asignaciones innecesarias) ----------
     private void onNotification(UUID uuid, byte[] value) {
         if (value == null) return;
         if (BATTERY_CHAR.equals(uuid)) {
@@ -693,17 +701,22 @@ public final class BallEngine {
             return;
         }
         notifCount++;
-        String h = hex(value);
-        long now = System.currentTimeMillis();
         boolean parsed = tryParseInput(value);
         if (!parsed) {
             if (notifCount <= 20 || notifCount % 50 == 0)
-                log("NOTIF #" + notifCount + " " + uuid + " len=" + value.length + " " + h);
-        } else if (notifCount == 1 || notifCount % 100 == 0) {
+                log("NOTIF #" + notifCount + " " + uuid + " len=" + value.length + " " + hex(value));
+            return;
+        }
+        if (notifCount == 1 || notifCount % 250 == 0) {
             log("Entrada #" + notifCount + " desde " + uuid + " len=" + value.length);
         }
-        if (!h.equals(lastHex) || now - lastHexMs > 500) {
-            lastHex = h; lastHexMs = now;
+        // Solo formatear hex y notificar a la UI si alguien está observando (cada ~60 ms).
+        long now = System.currentTimeMillis();
+        boolean hasListeners;
+        synchronized (listeners) { hasListeners = !listeners.isEmpty(); }
+        if (hasListeners && now - lastUiNotifyMs >= 60) {
+            lastUiNotifyMs = now;
+            String h = hex(value);
             float dx = BallState.joyX, dy = BallState.joyY;
             boolean top = BallState.topPressed, joy = BallState.joyPressed;
             long n = notifCount;

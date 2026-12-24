@@ -42,8 +42,8 @@ import android.widget.Toast;
  */
 public class MouseAccessibilityService extends AccessibilityService {
 
-    private static final float DEADZONE = 0.15f;
-    private static final long TICK_MS = 20;
+    private static final float DEADZONE = 0.14f;
+    private static final long TICK_MS = 10; // 100 Hz para pantallas 90/120 Hz (cero tirón)
     private static final long DOUBLE_TAP_MS = 400;
     private static final long LONG_PRESS_MS = 1000;
     private static final long STICK_HOLD_MS = 420;
@@ -79,6 +79,7 @@ public class MouseAccessibilityService extends AccessibilityService {
     private long lastScrollMs = 0L;
     private long lastActionMs = 0L;
     private long lastTickMs = 0L;
+    private float smoothX = 0f, smoothY = 0f;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -200,8 +201,13 @@ public class MouseAccessibilityService extends AccessibilityService {
         }
         prevTopPressed = BallState.topPressed;
 
-        // --- Leer palanca ---
-        float x = BallState.joyX, y = BallState.joyY;
+        // --- Leer palanca con suavizado EMA (evita saltos/lag) ---
+        long ageMs = now - BallState.lastPacketMs;
+        float rawX = ageMs > 120 ? 0f : BallState.joyX;
+        float rawY = ageMs > 120 ? 0f : BallState.joyY;
+        smoothX = smoothX * 0.35f + rawX * 0.65f;
+        smoothY = smoothY * 0.35f + rawY * 0.65f;
+        float x = smoothX, y = smoothY;
         float mag = (float) Math.hypot(x, y);
         float scaled = mag > DEADZONE ? Math.min(1f, (mag - DEADZONE) / (1f - DEADZONE)) : 0f;
         float ux = mag > 0.001f ? x / mag : 0f;
@@ -473,19 +479,21 @@ public class MouseAccessibilityService extends AccessibilityService {
             BallState.cursorX = dm.widthPixels / 2f;
             BallState.cursorY = dm.heightPixels / 2f;
         }
-        int size = Math.round(64 * dm.density);
+        // v2.4.0: Overlay único MATCH_PARENT acelerado por GPU.
+        // Evita llamadas IPC wm.updateViewLayout() en cada movimiento (causa #1 de lag).
         cursorParams = new WindowManager.LayoutParams(
-                size, size,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT);
         cursorParams.gravity = Gravity.TOP | Gravity.START;
-        cursorParams.x = Math.round(BallState.cursorX - size / 2f);
-        cursorParams.y = Math.round(BallState.cursorY - size / 2f);
         cursorView = new CursorView(this);
+        cursorView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         try {
             wm.addView(cursorView, cursorParams);
             overlayShown = true;
@@ -504,15 +512,13 @@ public class MouseAccessibilityService extends AccessibilityService {
 
     private void moveCursor(float dx, float dy) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        BallState.cursorX = clamp(BallState.cursorX + dx, 0, dm.widthPixels - 1);
-        BallState.cursorY = clamp(BallState.cursorY + dy, 0, dm.heightPixels - 1);
-        if (overlayShown && cursorView != null && cursorParams != null) {
-            int size = cursorParams.width;
-            cursorParams.x = Math.round(BallState.cursorX - size / 2f);
-            cursorParams.y = Math.round(BallState.cursorY - size / 2f);
-            try { wm.updateViewLayout(cursorView, cursorParams); }
-            catch (RuntimeException ignored) {}
-        }
+        float nx = clamp(BallState.cursorX + dx, 0, dm.widthPixels - 1);
+        float ny = clamp(BallState.cursorY + dy, 0, dm.heightPixels - 1);
+        if (nx == BallState.cursorX && ny == BallState.cursorY) return;
+        BallState.cursorX = nx;
+        BallState.cursorY = ny;
+        // Sin IPC a WindowManagerService: solo redibujo GPU del overlay.
+        if (overlayShown && cursorView != null) cursorView.invalidate();
     }
 
     private static float clamp(float v, float lo, float hi) {
@@ -734,7 +740,8 @@ public class MouseAccessibilityService extends AccessibilityService {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float cx = BallState.cursorX >= 0 ? BallState.cursorX : getWidth() / 2f;
+            float cy = BallState.cursorY >= 0 ? BallState.cursorY : getHeight() / 2f;
             float r = dp(17f);
             lastBatteryShown = BallState.batteryPercent;
             lastScrollShown = BallState.scrollMode;
