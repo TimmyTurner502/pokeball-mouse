@@ -392,8 +392,13 @@ class PokeballTranslator:
 
 
 async def find_pokeball():
-    print("Buscando «Pokemon PBP» por Bluetooth LE… (presiona el botón rojo para despertarla)")
-    devices = await BleakScanner.discover(timeout=12.0)
+    log.info("Buscando «Pokemon PBP» por Bluetooth LE… (presiona el botón rojo para despertarla)")
+    try:
+        devices = await BleakScanner.discover(timeout=12.0)
+    except Exception as exc:
+        log.info(f"Bluetooth no disponible aún ({exc}). Esperando a que se encienda…")
+        await asyncio.sleep(10.0)
+        return None
     for d in devices:
         name = (d.name or "").lower()
         if "pokemon" in name or "pbp" in name:
