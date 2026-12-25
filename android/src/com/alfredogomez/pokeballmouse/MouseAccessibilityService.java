@@ -49,8 +49,7 @@ public class MouseAccessibilityService extends AccessibilityService {
     private static final long IDLE_POLL_MS = 40; // ~25 Hz liviano en reposo (0% CPU)
     private static final long DOUBLE_TAP_MS = 220; // más rápido: Atrás responde casi al instante
     private static final long LONG_PRESS_MS = 800;
-    private static final long STICK_HOLD_MS = 420;
-    private static final long DRAG_MOVE_THRESHOLD_PX = 14;
+    private static final long STICK_WARN_MS = 1000; // §168: evitar activar Play Mode de fábrica (~2 s)
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
@@ -68,17 +67,14 @@ public class MouseAccessibilityService extends AccessibilityService {
     private long lastShortReleaseMs = 0L;
     private Runnable pendingBack = null;
 
-    // Estado botón palanca (clic, doble clic, clic largo, arrastrar)
+    // Estado botón palanca (v2.7.0: SOLO toque corto para no activar Play Mode ~2 s de fábrica)
     private boolean prevJoyPressed = false;
     private long joyDownMs = 0L;
-    private float joyDownX = 0f, joyDownY = 0f;
-    private boolean joyDragging = false;
-    private boolean joyLongFired = false;
+    private boolean joyHoldWarned = false;
     private long lastJoyClickMs = 0L;
     private Runnable pendingJoyTap = null;
     private GestureDescription.StrokeDescription activeDragStroke = null;
     private float lastDragX = 0f, lastDragY = 0f;
-    private long lastDragStepMs = 0L;
 
     // Scroll 2D / acciones repetidas
     private long lastScrollMs = 0L;
@@ -245,33 +241,18 @@ public class MouseAccessibilityService extends AccessibilityService {
         float ux = mag > 0.001f ? x / mag : 0f;
         float uy = mag > 0.001f ? y / mag : 0f;
 
-        // --- Botón de palanca: clic / doble clic / clic largo / arrastrar ---
+        // --- Botón de palanca: v2.7.0 SOLO toque corto (0 ms) para evitar Play Mode (~2 s) ---
         if (BallState.joyPressed && !prevJoyPressed) {
             joyDownMs = now;
-            joyDownX = BallState.cursorX;
-            joyDownY = BallState.cursorY;
-            joyDragging = false;
-            joyLongFired = false;
+            joyHoldWarned = false;
         }
-        if (BallState.joyPressed && !BallState.scrollMode) {
-            float moved = (float) Math.hypot(BallState.cursorX - joyDownX, BallState.cursorY - joyDownY);
-            if (!joyDragging && (moved >= DRAG_MOVE_THRESHOLD_PX || now - joyDownMs >= STICK_HOLD_MS)) {
-                if (moved >= DRAG_MOVE_THRESHOLD_PX) {
-                    cancelPendingJoyTap();
-                    joyDragging = true;
-                    startDrag(joyDownX, joyDownY);
-                } else if (!joyLongFired) {
-                    cancelPendingJoyTap();
-                    joyLongFired = true;
-                    longPressAtCursor();
-                }
-            }
+        if (BallState.joyPressed && !joyHoldWarned && now - joyDownMs >= STICK_WARN_MS) {
+            joyHoldWarned = true;
+            BallState.anomalyNote = "Palanca mantenida >=1 s: suéltala para no activar el modo de juego de fábrica (~2 s).";
+            toast("Suelta la palanca (mantenerla ~2 s activa el modo de juego de fábrica)");
         }
         if (!BallState.joyPressed && prevJoyPressed) {
-            if (joyDragging) {
-                endDragIfActive();
-                joyDragging = false;
-            } else if (!joyLongFired) {
+            if (!joyHoldWarned) {
                 handleJoyShortClick(now, profile);
             }
         }
@@ -290,10 +271,6 @@ public class MouseAccessibilityService extends AccessibilityService {
             // Curva ágil (0.45 lineal + 0.55 cuadrática): preciso al inicio sin sentirse lento.
             float speed = maxSpeedPxPerSec * (0.45f * scaled + 0.55f * scaled * scaled);
             moveCursor(ux * speed * dt / 1000f, -uy * speed * dt / 1000f);
-            if (joyDragging && now - lastDragStepMs >= 55) {
-                continueDrag(BallState.cursorX, BallState.cursorY);
-                lastDragStepMs = now;
-            }
         }
         return true;
     }
@@ -625,7 +602,6 @@ public class MouseAccessibilityService extends AccessibilityService {
         activeDragStroke = new GestureDescription.StrokeDescription(p, 0, 60, true);
         lastDragX = sx;
         lastDragY = sy;
-        lastDragStepMs = System.currentTimeMillis();
         safeDispatch(new GestureDescription.Builder().addStroke(activeDragStroke).build());
     }
 
@@ -642,7 +618,6 @@ public class MouseAccessibilityService extends AccessibilityService {
             safeDispatch(new GestureDescription.Builder().addStroke(activeDragStroke).build());
         } catch (RuntimeException e) {
             activeDragStroke = null;
-            joyDragging = false;
         }
     }
 

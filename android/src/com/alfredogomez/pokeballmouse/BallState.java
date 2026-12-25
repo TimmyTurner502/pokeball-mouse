@@ -16,6 +16,9 @@ public final class BallState {
     public static volatile float avgPacketIntervalMs = 0f;
     public static volatile int reconnectCount = 0;
     public static volatile String lastReconnectReason = "—";
+    public static volatile int anomalyCount = 0;
+    public static volatile String anomalyNote = "";
+    public static volatile String bondNote = "OK";
     public static volatile boolean accessibilityReady = false;
     // Solo cambia por acción explícita del usuario (doble toque rojo o apagar mouse).
     public static volatile boolean scrollMode = false;

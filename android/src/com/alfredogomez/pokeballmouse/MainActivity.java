@@ -157,9 +157,12 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         guide.addView(guideLine("Mover el puntero",
                 "Mueve la palanca. Suave cerca del centro para precisión, al fondo para ir rápido. "
                 + "El centro de la bola es la punta exacta del clic."));
-        guide.addView(guideLine("Clic, doble clic, largo y arrastrar",
-                "Presionar palanca = clic. Doble presión rápida = doble clic (en TikTok/Reels = Like). "
-                + "Mantener palanca = clic largo. Mantener y mover = arrastrar."));
+        guide.addView(guideLine("Clic y doble clic (toque corto)",
+                "Presionar palanca = clic instantáneo (0 ms). Dos toques rápidos = doble clic (en TikTok/Reels = Like). "
+                + "No mantengas la palanca hundida ~2 s: eso activa el modo de juego de fábrica de la Poké Ball Plus."));
+        guide.addView(guideLine("Aviso de fábrica (§168)",
+                "Si la bola vibra/parpadea raro o se pone lenta tras presionar ambos botones o mantener la palanca, "
+                + "presiona la palanca 1 vez para salir. No se usa rojo + palanca (mute/soporte de fábrica)."));
         guide.addView(guideLine("Modo scroll 2D y perfiles",
                 "Doble toque rápido del botón rojo: el anillo central se pone azul (o violeta en Música) "
                 + "con 4 flechas. Arriba/abajo e izquierda/derecha desplazan (o cambian canciones/volumen en Música/NouTube, "
@@ -246,7 +249,7 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         root.addView(diag);
 
         setContentView(scroll);
-        engine.log("Pantalla abierta (v2.6.1). Android " + Build.VERSION.RELEASE
+        engine.log("Pantalla abierta (v2.7.0). Android " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")");
         engine.addListener(this);
         refreshMouseStatus();
@@ -402,8 +405,10 @@ public class MainActivity extends Activity implements BallEngine.Listener {
         String bleDiag = "Último dato BLE: " + (lastPktAgo >= 0 ? (lastPktAgo + " ms atrás") : "sin datos")
                 + "\nIntervalo estimado: " + (BallState.avgPacketIntervalMs > 0
                         ? String.format(Locale.US, "%.0f ms", BallState.avgPacketIntervalMs) : "—")
+                + "\nEmparejamiento: " + BallState.bondNote
                 + "\nReconexiones watchdog: " + BallState.reconnectCount
-                + " (" + BallState.lastReconnectReason + ")";
+                + " (" + BallState.lastReconnectReason + ")"
+                + (BallState.anomalyNote.isEmpty() ? "" : "\nAviso: " + BallState.anomalyNote);
         mouseStatusView.setText("Accesibilidad: " + (a11y ? "ACTIVADA ✓" : "falta activar")
                 + "\nMostrar sobre otras apps: " + (overlay ? "PERMITIDO ✓" : "falta permitir")
                 + "\nMouse: " + (BallState.mouseEnabled ? "ENCENDIDO (funciona sin abrir la app)" : "apagado")

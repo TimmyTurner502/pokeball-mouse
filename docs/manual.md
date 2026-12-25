@@ -12,15 +12,13 @@
 4. En la app: activa el permiso de mostrar sobre otras apps y el servicio de accesibilidad «Poké Ball Mouse». Si aparece en gris («configuración restringida»): Ajustes → Aplicaciones → Poké Ball Mouse → menú → Permitir configuración restringida.
 5. Toca «Activar mouse». Desde ahí funciona aunque cierres la app: presiona el botón rojo y se reconecta sola.
 
-## Controles (v2.5.0)
+## Controles (v2.7.0)
 | Acción | Qué hace |
 |---|---|
-| Palanca | Mueve el puntero (sincronizado VSYNC con `Choreographer` + `setTranslationX/Y`) |
-| Presionar palanca (toque) | Clic |
-| Presionar palanca (doble) | Doble clic (en TikTok/Reels = Like) |
-| Presionar palanca (mantener) | Clic largo · mantener y mover = arrastrar |
-| Botón rojo corto | Atrás |
-| Botón rojo mantenido 1 s | Inicio |
+| Palanca | Mueve el puntero (sincronizado VSYNC con `Choreographer` bajo demanda + `setTranslationX/Y`, `0.0%` CPU en reposo) |
+| Presionar palanca (toque corto) | Clic instantáneo (`0 ms`). Dos toques rápidos = doble clic (en TikTok/Reels = Like). *No mantener ~2 s: activa el modo de juego de fábrica de la bola (§168)* |
+| Botón rojo corto | Atrás (`220 ms`) |
+| Botón rojo mantenido `0.8 s` | Inicio |
 | Doble toque botón rojo | Entra/sale del **modo Scroll 2D / perfil** (persistente; en **Cámara** = toma foto) |
 | En Scroll 2D, palanca | Arriba/abajo e izquierda/derecha (con bloqueo de eje y protección de bordes) |
 | En Música / Musicolet / NouTube | Izq/der = canción ant/sig (`ACTION_MEDIA_BUTTON` dirigido + `AudioManager`), arriba/abajo = volumen, clic = play/pausa |

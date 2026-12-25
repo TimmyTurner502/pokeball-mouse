@@ -248,7 +248,11 @@ public final class BallEngine {
                 || phase == PHASE_SCAN || phase == PHASE_SCAN_CONNECT) return;
         if (!bluetoothOn() || !hasBluetoothPermissions()) return;
         bondedBall = findBondedBallQuiet();
-        if (bondedBall == null) return;
+        if (bondedBall == null) {
+            BallState.bondNote = "sin emparejar (¿pasó 1 h? vuelve a emparejar en Ajustes Bluetooth)";
+            return;
+        }
+        BallState.bondNote = "emparejada";
         phase = PHASE_AUTO;
         setStatus("esperando la bola… presiona su botón rojo");
         log("Reconexión automática (autoConnect) a " + safeName(bondedBall)
@@ -729,9 +733,20 @@ public final class BallEngine {
         notifCount++;
         boolean parsed = tryParseInput(value);
         if (!parsed) {
+            // §168: detectar paquetes anómalos (posible modo interno de fábrica).
+            if (value.length >= 1 && !BATTERY_CHAR.equals(uuid)) {
+                BallState.anomalyCount++;
+                BallState.anomalyNote = "Bytes atípicos (" + value.length + " B). Si vibra o va lenta, presiona la palanca 1 vez.";
+            }
             if (notifCount <= 20 || notifCount % 50 == 0)
                 log("NOTIF #" + notifCount + " " + uuid + " len=" + value.length + " " + hex(value));
             return;
+        }
+        if (BallState.avgPacketIntervalMs > 180f) {
+            BallState.anomalyNote = "Intervalo BLE lento (" + Math.round(BallState.avgPacketIntervalMs)
+                    + " ms). Si la bola parpadea raro, presiona la palanca 1 vez.";
+        } else if (BallState.anomalyCount == 0 && BallState.anomalyNote.startsWith("Intervalo")) {
+            BallState.anomalyNote = "";
         }
         if (notifCount == 1 || notifCount % 250 == 0) {
             log("Entrada #" + notifCount + " desde " + uuid + " len=" + value.length);
