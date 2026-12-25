@@ -55,3 +55,19 @@ Fuente: https://tinyhack.com/2018/11/21/reverse-engineering-pokemon-go-plus/amp/
 - **Si llegan notificaciones de entrada**: calibrar centro/zona muerta con datos reales y pulir el traductor (repetición, umbrales). Fase 1 queda funcional.
 - **Si conecta pero no llegan notificaciones**: revisar en el registro qué características NOTIFY existen y si alguna escritura CCCD fue rechazada; probar presionar el botón superior durante la conexión (la bola puede requerir "despertar") y reintentar. Si aun así nada, el siguiente paso es analizar el registro completo (UUIDs) contra lo documentado antes de pensar en SFIDA.
 - **Si ni siquiera aparece en escaneo**: verificar que no esté conectada a otro aparato, acercarla, presionar el botón rojo para anunciarse y revisar permisos de Bluetooth de la app.
+
+
+## Combinaciones físicas de fábrica (verificadas en fuentes públicas, 25-dic-2026)
+
+> Importante para no chocar con el firmware interno de la Poké Ball Plus (hallazgo de Freddy en §168).
+
+| Combinación física | Qué hace el firmware de fábrica | Riesgo / regla para nuestra app |
+|---|---|---|
+| **Mantener solo la palanca ~2 s** | Activa **Modo Juego / Paseo (*Stroll / Play Mode*)** para el Pokémon guardado dentro: enciende LED en su color; al agitar/mover la palanca vibra (1–2 veces) y parpadea (incluso arcoíris). | **Evitar mantener la palanca presionada.** Usar la palanca como **toque corto**. Si queda presionada >= 1 s, avisar en pantalla e ignorar el gesto para no chocar con el firmware. |
+| **Botón rojo + clic de palanca (simultáneo)** | **Mute / Unmute** de sonidos (1 vibración larga = silencio, 2 cortas = sonido). | No mapear atajos a ojo + clic de palanca. |
+| **Botón rojo + clic de palanca (~3–5 s)** | **Batería / Modo Soporte:** verde >66%, amarillo 33–66%, rojo <33%. *Salir: presionar la palanca una vez.* | Si se entra por error, salir con 1 clic de palanca. |
+| **En Modo Soporte, ambos ~5 s (luz azul / blanca)** | Azul = borra emparejamiento Switch; Blanco = borra datos del accesorio. | **No usar ni recomendar jamás.** |
+| **Regla oficial Pokémon GO (1 hora)** | Desemparejamiento/cierre de sesión automático tras ~1 h (independiente del corte de ~30.4 s sin SFIDA medido en dumpsys). | Son dos límites distintos del hardware. Detectar pérdida de enlace/bond y guiar reconexión con 1 toque del botón rojo. |
+| **Botón físico RESET** (junto a la correa) | Reinicio de hardware solo si se congela (no borra datos de juego según comunidad, pero fuera de alcance). | No usar como rutina. |
+
+**Fuentes consultadas:** Bulbapedia (Poké Ball Plus / Stroll & Play Mode), Thonky (Mute/Battery), soporte oficial Pokémon (pairing/1 h disconnect).
