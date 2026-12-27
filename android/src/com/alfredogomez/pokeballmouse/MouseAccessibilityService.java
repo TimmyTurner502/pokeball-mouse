@@ -47,6 +47,8 @@ public class MouseAccessibilityService extends AccessibilityService {
     private static final float DEADZONE = 0.14f;
     private static final long TICK_MS = 16;
     private static final long IDLE_POLL_MS = 40; // ~25 Hz liviano en reposo (0% CPU)
+    private static final long SHRINK_AFTER_IDLE_MS = 350; // §172: encoger a 64dp al soltar
+    private static final long HIDE_AFTER_IDLE_MS = 5000;  // §172: quitar overlay (0% tapado) tras 5 s
     private static final long DOUBLE_TAP_MS = 220; // más rápido: Atrás responde casi al instante
     private static final long LONG_PRESS_MS = 800;
     private static final long STICK_WARN_MS = 1000; // §168: evitar activar Play Mode de fábrica (~2 s)
@@ -59,6 +61,8 @@ public class MouseAccessibilityService extends AccessibilityService {
     private int cursorSizePx = 0;
     private WindowManager.LayoutParams cursorParams;
     private boolean overlayShown = false;
+    private boolean overlayExpanded = false; // true = MATCH_PARENT (solo al mover), false = 64dp
+    private long lastActivityMs = 0L;
 
     // Estado botón rojo
     private boolean prevTopPressed = false;
@@ -183,14 +187,15 @@ public class MouseAccessibilityService extends AccessibilityService {
             prevTopPressed = BallState.topPressed;
             return false;
         }
-        ensureOverlay();
-        if (cursorView != null) cursorView.refreshIfChanged();
         if (!active()) {
             endDragIfActive();
+            // §172: si la bola duerme / no hay enlace, quitar el overlay para dejar 0% tapado.
+            hideOverlay();
             prevJoyPressed = BallState.joyPressed;
             prevTopPressed = BallState.topPressed;
             return false;
         }
+        if (cursorView != null) cursorView.refreshIfChanged();
 
         AppProfile profile = BallState.autoProfilesEnabled ? BallState.activeProfile : AppProfile.BASE;
 
@@ -259,9 +264,27 @@ public class MouseAccessibilityService extends AccessibilityService {
         prevJoyPressed = BallState.joyPressed;
 
         boolean animatingClick = (now - BallState.clickPulseMs) < 320;
+        boolean buttonHeld = BallState.topPressed || BallState.joyPressed;
         if (mag <= DEADZONE) {
-            return BallState.topPressed || BallState.joyPressed || animatingClick;
+            if (buttonHeld || animatingClick) {
+                lastActivityMs = now;
+                ensureOverlay(false);
+                return true;
+            }
+            // §172: tras soltar, encoger a 64dp; tras 5 s en reposo, ocultar por completo.
+            if (overlayShown) {
+                long idleMs = now - lastActivityMs;
+                if (idleMs >= HIDE_AFTER_IDLE_MS) {
+                    hideOverlay();
+                } else if (overlayExpanded && idleMs >= SHRINK_AFTER_IDLE_MS) {
+                    shrinkOverlayToSmall();
+                }
+            }
+            return false;
         }
+
+        lastActivityMs = now;
+        ensureOverlay(!BallState.scrollMode);
 
         if (BallState.scrollMode) {
             handleScrollOrProfileAxis(now, profile, x, y, scaled);
@@ -469,44 +492,83 @@ public class MouseAccessibilityService extends AccessibilityService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
-    // ---------- Overlay ----------
-    private void ensureOverlay() {
-        if (overlayShown || wm == null) return;
-        if (!Settings.canDrawOverlays(this)) return;
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        if (BallState.cursorX < 0) {
-            BallState.cursorX = dm.widthPixels / 2f;
-            BallState.cursorY = dm.heightPixels / 2f;
-        }
-        // v2.4.1: Contenedor MATCH_PARENT sin dibujar nada + CursorView de solo 64dp
-        // movido con setTranslationX/Y (0 IPC, 0 re-rasterizado, ~0% CPU/GPU).
-        cursorSizePx = Math.round(64 * dm.density);
-        cursorParams = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
+    // ---------- Overlay híbrido (§172: cero bloqueo en pantallas sensibles) ----------
+    private WindowManager.LayoutParams buildOverlayParams(boolean expanded) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                expanded ? WindowManager.LayoutParams.MATCH_PARENT : cursorSizePx,
+                expanded ? WindowManager.LayoutParams.MATCH_PARENT : cursorSizePx,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
-        cursorParams.gravity = Gravity.TOP | Gravity.START;
+        p.gravity = Gravity.TOP | Gravity.START;
+        if (!expanded) {
+            p.x = Math.round(BallState.cursorX - cursorSizePx / 2f);
+            p.y = Math.round(BallState.cursorY - cursorSizePx / 2f);
+        }
+        return p;
+    }
+
+    private void ensureOverlay(boolean expanded) {
+        if (wm == null || !Settings.canDrawOverlays(this)) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (cursorSizePx == 0) cursorSizePx = Math.round(64 * dm.density);
+        if (BallState.cursorX < 0) {
+            BallState.cursorX = dm.widthPixels / 2f;
+            BallState.cursorY = dm.heightPixels / 2f;
+        }
+        if (overlayShown) {
+            if (expanded && !overlayExpanded) expandOverlayToFull();
+            else if (!expanded && overlayExpanded) shrinkOverlayToSmall();
+            return;
+        }
+        cursorParams = buildOverlayParams(expanded);
         overlayRoot = new FrameLayout(this);
         overlayRoot.setWillNotDraw(true);
         cursorView = new CursorView(this);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(cursorSizePx, cursorSizePx);
-        cursorView.setLayoutParams(lp);
-        cursorView.setTranslationX(BallState.cursorX - cursorSizePx / 2f);
-        cursorView.setTranslationY(BallState.cursorY - cursorSizePx / 2f);
+        cursorView.setLayoutParams(new FrameLayout.LayoutParams(cursorSizePx, cursorSizePx));
+        if (expanded) {
+            cursorView.setTranslationX(BallState.cursorX - cursorSizePx / 2f);
+            cursorView.setTranslationY(BallState.cursorY - cursorSizePx / 2f);
+        } else {
+            cursorView.setTranslationX(0f);
+            cursorView.setTranslationY(0f);
+        }
         overlayRoot.addView(cursorView);
         try {
             wm.addView(overlayRoot, cursorParams);
             overlayShown = true;
+            overlayExpanded = expanded;
         } catch (RuntimeException e) {
             overlayShown = false;
+            overlayExpanded = false;
             overlayRoot = null;
             cursorView = null;
         }
+    }
+
+    private void expandOverlayToFull() {
+        if (!overlayShown || overlayExpanded || wm == null || overlayRoot == null || cursorView == null) return;
+        cursorParams = buildOverlayParams(true);
+        cursorView.setTranslationX(BallState.cursorX - cursorSizePx / 2f);
+        cursorView.setTranslationY(BallState.cursorY - cursorSizePx / 2f);
+        try {
+            wm.updateViewLayout(overlayRoot, cursorParams);
+            overlayExpanded = true;
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void shrinkOverlayToSmall() {
+        if (!overlayShown || !overlayExpanded || wm == null || overlayRoot == null || cursorView == null) return;
+        cursorParams = buildOverlayParams(false);
+        cursorView.setTranslationX(0f);
+        cursorView.setTranslationY(0f);
+        try {
+            wm.updateViewLayout(overlayRoot, cursorParams);
+            overlayExpanded = false;
+        } catch (RuntimeException ignored) {}
     }
 
     private void hideOverlay() {
@@ -514,6 +576,7 @@ public class MouseAccessibilityService extends AccessibilityService {
             try { wm.removeView(overlayRoot); } catch (RuntimeException ignored) {}
         }
         overlayShown = false;
+        overlayExpanded = false;
         overlayRoot = null;
         cursorView = null;
     }
@@ -525,10 +588,16 @@ public class MouseAccessibilityService extends AccessibilityService {
         if (nx == BallState.cursorX && ny == BallState.cursorY) return;
         BallState.cursorX = nx;
         BallState.cursorY = ny;
-        // Solo translación de hardware (cero IPC, cero invalidate, cero redraw).
-        if (overlayShown && cursorView != null) {
+        if (!overlayShown || cursorView == null) return;
+        if (overlayExpanded) {
+            // Solo translación de hardware mientras se mueve (0 IPC, 0 redraw).
             cursorView.setTranslationX(nx - cursorSizePx / 2f);
             cursorView.setTranslationY(ny - cursorSizePx / 2f);
+        } else if (wm != null && overlayRoot != null && cursorParams != null) {
+            cursorParams.x = Math.round(nx - cursorSizePx / 2f);
+            cursorParams.y = Math.round(ny - cursorSizePx / 2f);
+            try { wm.updateViewLayout(overlayRoot, cursorParams); }
+            catch (RuntimeException ignored) {}
         }
     }
 
